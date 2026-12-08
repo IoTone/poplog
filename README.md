@@ -359,7 +359,7 @@ Bootstrap (`corepop`) binaries for the platforms ported here — x86-64 Linux,
 AArch64 Linux, Apple Silicon macOS, and RISC-V RV64GC Linux — are published
 with checksums on [this repository's
 releases](https://github.com/IoTone/poplog/releases) (e.g.
-`releases/download/corepops-2026.10/corepop-aarch64-linux`). Seed URLs name
+`releases/download/corepops-2026.12/corepop-aarch64-linux`). Seed URLs name
 their `corepops` tag rather than `latest`, which the skill releases own; the
 same seeds are vendored under `nix/seeds/` for the Nix flake build.
 

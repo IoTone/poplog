@@ -54,7 +54,7 @@ esac
 # release would silently change which seed a fresh workspace bootstraps
 # from -- and a bootstrap seed is exactly the thing that should not float.
 # Bump this when a new corepops-YYYY.MM is published.
-seeds="${POP11_SEED_BASE_URL:-https://github.com/IoTone/poplog/releases/download/corepops-2026.10}"
+seeds="${POP11_SEED_BASE_URL:-https://github.com/IoTone/poplog/releases/download/corepops-2026.12}"
 
 # riscv64 Poplog must run with ASLR off (PORTING-RISCV64-LINUX.md);
 # that includes popc during the engine build, so re-exec the whole
