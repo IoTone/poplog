@@ -19,10 +19,5 @@ else
         echo "gen-docs: no target/pop/basepop11 (build first, or pass an engine)" >&2; exit 2; }
     engine="$repo/poplog $repo/target/pop/basepop11"
 fi
-# riscv64 Poplog must run with ASLR off (see PORTING-RISCV64-LINUX.md)
-case "$(uname -m)" in
-    riscv64) engine="setarch -R $engine" ;;
-esac
-
 # shellcheck disable=SC2086  # $engine may be "wrapper binary"
 $engine "$repo/tools/gen-docs.p" 2>&1 | grep -E '^\*\*|MISHAP' | sed 's/^\*\* //'
