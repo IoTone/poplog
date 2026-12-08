@@ -1,7 +1,7 @@
 # x86-64 Linux: no heap growth under SELinux, no start under Docker's default seccomp
 
-**Status:** FIXED 2026-12-08, with a new x86-64 seed; not yet run on an
-SELinux host ·
+**Status:** FIXED 2026-12-08, with a new x86-64 seed; verified on an
+SELinux-enforcing host the same day ·
 **Severity:** high · **Issue:** #85, blocks #77 ·
 **Area:** `pop/extern/lib/c_core.c` (`_pop_brk`, `linux_setper`,
 `get_ext_mem_block`), `pop/src/syscomp/x86_64/sysdefs.p` ·
@@ -116,8 +116,20 @@ On x86-64 Ubuntu 22.04 (kernel 6.8, no SELinux), 2026-12-08:
   `poplibr -ld` listing today's dates, and `tools/ci/build-and-verify.sh`
   OK (packaging, sandbox install, skill, MCP and LSP smoke tests).
 
-Not yet verified: an SELinux-enforcing host. The AlmaLinux 9 container
-above ran on an Ubuntu kernel, so it checks the userland, not SELinux.
+On the SELinux-enforcing host from #85 (AlmaLinux 9.5, kernel
+5.14.0-611.54.3.el9_7, `selinuxuser_execheap` off, Docker 29.10.0, Debian
+trixie container), 2026-12-08, at `fe6765f`:
+
+- On the host itself (`unconfined_t`), the new seed answers `1+1=>` and
+  `initv(20000)`, the expression that faulted before.
+- In Docker with no `--security-opt`: the same two checks;
+  `./configure --with_no_x && make all` exits 0 with no access violation;
+  the built system loads `jsonrpc`, makes a 300 000-element vector, runs
+  `sysgarbage()`, and makes a 2 000 000-element vector after `popmemlim` is
+  raised; Prolog evaluates `X is 6*7`.
+- No personality warning and no SELinux denial.
+
+`tools/test-libs.sh` was not run on that host.
 
 ## Not covered
 
