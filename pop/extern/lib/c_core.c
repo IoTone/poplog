@@ -1556,6 +1556,10 @@ static BLOCKP get_pop_mem_block(unsigned nbytes) {
 struct FREESET popsys_freeset = {NULL, get_pop_mem_block};
 
 
+#if defined(__linux__) && defined(__x86_64__)
+#include <sys/mman.h>
+#endif
+
 /* Freeset structure for use inside external calls etc.
  */
 unsigned __pop_malloc_min_alloc = 0;
@@ -1575,6 +1579,17 @@ static BLOCKP get_ext_mem_block(unsigned nbytes) {
     if (nbytes < __pop_malloc_min_alloc) nbytes = __pop_malloc_min_alloc;
     nbytes = (nbytes+mask) & ~mask;
     blkp = (BLOCKP) sbrk(nbytes);
+#if defined(__linux__) && defined(__x86_64__)
+    /* The break cannot always grow: with address randomisation on, the
+       kernel may start it inside the Pop heap reserve (see _pop_brk), which
+       then blocks it.  Blocks need not be contiguous, so take one from
+       mmap instead, as glibc's malloc would. */
+    if (blkp == (BLOCKP) -1) {
+        blkp = (BLOCKP) mmap(NULL, nbytes, PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (blkp == (BLOCKP) MAP_FAILED) return(NULL);
+    }
+#endif
     if (blkp == (BLOCKP) -1) return(NULL);
 
     blkp->block_size = nbytes;
@@ -2117,6 +2132,125 @@ char **_pop_environ(void) {
 }
 
 #endif  /* __CYGWIN__ */
+
+
+#if defined(__linux__) && defined(__x86_64__)
+
+/****************************************************************************
+ * x86-64 Linux: emulate the memory break over a fixed reserve, so that
+ * GET_REAL_BREAK / SET_REAL_BREAK (x86_64/sysdefs.p) work without brk(2).
+ *
+ * The Pop heap used to be the program break, made executable by setting
+ * READ_IMPLIES_EXEC with personality(2) and kept at a fixed address with
+ * ADDR_NO_RANDOMIZE.  Two kinds of host refuse that:
+ *
+ *  - SELinux.  The user-stack guard page above the break is locked
+ *    PROT_NONE and unlocked READ|WRITE|EXEC whenever the break moves.
+ *    Unlocking adds exec to a page of the brk heap that no longer has it,
+ *    which SELinux checks as "execheap", off by default on Fedora and RHEL.
+ *    The refusal was ignored, the page stayed locked, and the next write
+ *    to the grown heap faulted -- on the seed, before a build could start.
+ *  - Docker's default seccomp profile, which allows personality(2) only
+ *    for a few fixed values, not these.  Without READ_IMPLIES_EXEC the brk
+ *    heap is not executable and the first generated code faults.
+ *
+ * Here the heap is an anonymous mapping, reserved inaccessible and opened
+ * with mprotect as the break rises.  Making anonymous memory executable is
+ * SELinux "execmem", which ordinary and container domains have, and needs
+ * no personality flags.  The address is fixed because saved images hold
+ * absolute heap addresses; it is below 2 GB because the x86-64 backend has
+ * only ever run with its heap there.  Same layout as the Cygwin reserve.
+ * See docs/bugs/linux-selinux-execheap.md.
+ ****************************************************************************/
+
+#include <sys/types.h>
+#include <sys/mman.h>
+#include <errno.h>
+
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
+
+#define POP_BREAK_BASE      ((char *) 0x10000000UL)
+#define POP_BREAK_RESERVE   ((size_t) 0x60000000UL)     /* 1.5 GB */
+#define POP_BREAK_GRAIN     ((unsigned long) 4096)      /* == VPAGE_OFFS */
+
+static char *current_break = (char *) 0;
+
+extern char *getenv(const char *);
+extern int snprintf(char *, size_t, const char *, ...);
+
+/* set POP_FAULT_TRACE in the environment to see the break move */
+static void pop_break_trace(const char *what, char *a) {
+    if (getenv("POP_FAULT_TRACE")) {
+        char b[100];
+        int n = snprintf(b, sizeof b, "[pop break] %s %p (break %p)%c",
+                         what, a, current_break, 10);
+        write(2, b, n);
+    }
+}
+
+static int pop_break_init(void) {
+    void *got;
+    if (current_break) return 0;
+    pop_break_trace("reserving", POP_BREAK_BASE);
+    /* NOREPLACE: never map over something already there (kernels before
+       4.17 treat the flag as a hint, hence the address check) */
+    got = mmap(POP_BREAK_BASE, POP_BREAK_RESERVE, PROT_NONE,
+               MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE
+               | MAP_FIXED_NOREPLACE, -1, 0);
+    if (got != (void *) POP_BREAK_BASE) {
+        static const char msg[] =
+            "Poplog: cannot reserve the heap region at 0x10000000\n";
+        if (got != MAP_FAILED) munmap(got, POP_BREAK_RESERVE);
+        write(2, msg, sizeof msg - 1);
+        return -1;
+    }
+    current_break = POP_BREAK_BASE;
+    return 0;
+}
+
+int _pop_brk(char *new_break) {
+    if (pop_break_init() == -1) return -1;
+    pop_break_trace("brk", new_break);
+    new_break = (char *) (((unsigned long) new_break + POP_BREAK_GRAIN - 1)
+                          & ~(POP_BREAK_GRAIN - 1));
+    if (new_break < POP_BREAK_BASE
+        || new_break > POP_BREAK_BASE + POP_BREAK_RESERVE) {
+        errno = ENOMEM;
+        return -1;
+    }
+    if (new_break > current_break) {
+        if (mprotect(current_break, new_break - current_break,
+                     PROT_READ | PROT_WRITE | PROT_EXEC) == -1) {
+            static const char msg[] =
+                "Poplog: cannot make heap memory executable"
+                " (mprotect refused: SELinux execmem?)\n";
+            write(2, msg, sizeof msg - 1);
+            return -1;
+        }
+    } else if (new_break < current_break) {
+        /* Give the pages back, as brk(2) would: a fresh inaccessible
+           mapping drops them, and they read zero if the break rises
+           again. */
+        if (mmap(new_break, current_break - new_break, PROT_NONE,
+                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED,
+                 -1, 0) == MAP_FAILED)
+            return -1;
+    }
+    current_break = new_break;
+    return 0;
+}
+
+char * _pop_sbrk(long nbytes) {
+    char *new_break;
+    if (pop_break_init() == -1) return (char *) -1;
+    new_break = current_break + nbytes;
+    if (nbytes != 0 && _pop_brk(new_break) == -1) return (char *) -1;
+    return current_break;
+}
+
+#endif  /* __linux__ && __x86_64__ */
 
 
 #if defined(__APPLE__)
@@ -2861,7 +2995,10 @@ int personality (unsigned long);
 void
 linux_setper(int argc, char * * argv, char * * envp)
 {
-#if defined(__i386__) || defined(__x86_64__) || defined(__arm__) || defined(__aarch64__)
+/* Not x86-64: its heap is a fixed, explicitly executable reserve (see
+   _pop_brk), so it needs neither ADDR_NO_RANDOMIZE nor READ_IMPLIES_EXEC,
+   and Docker's default seccomp profile refuses both. */
+#if defined(__i386__) || defined(__arm__) || defined(__aarch64__)
     struct utsname name;
     int major_version = 2;
     int minor_version = 6;
