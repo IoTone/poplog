@@ -2162,9 +2162,12 @@ char **_pop_environ(void) {
  * absolute heap addresses.  It is below 2 GB because every backend ran its
  * heap there when the heap was the break of a non-PIE executable, and the
  * x86-64 backend depends on it (32-bit sign-extended addresses).  On 64-bit
- * targets it is the Cygwin layout.  On 32-bit targets it ends at 1 GB, where
- * the kernel starts shared libraries in the legacy mmap layout (unlimited
- * stack rlimit), so it cannot collide with them in either layout.
+ * targets it is the Cygwin layout.  On 32-bit targets it is 512 MB, ending
+ * at 0x30000000: above the program break, which the kernel randomises
+ * within 32 MB of the executable; below 1 GB, where the legacy mmap layout
+ * (unlimited stack rlimit) starts shared libraries; and below qemu-user's
+ * 32-bit ARM layout, which puts the stack at 0x3f800000-0x40000000 and
+ * libraries just under it.  A 768 MB reserve ending at 1 GB failed there.
  *
  * The grain is the kernel's page size, which mprotect needs: 4 KB on most
  * hosts, 16 KB on the Raspberry Pi 5, 64 KB on some arm64 servers.  Pop
@@ -2184,7 +2187,7 @@ char **_pop_environ(void) {
 #if defined(__LP64__)
 #define POP_BREAK_RESERVE   ((size_t) 0x60000000UL)     /* 1.5 GB */
 #else
-#define POP_BREAK_RESERVE   ((size_t) 0x30000000UL)     /* 768 MB */
+#define POP_BREAK_RESERVE   ((size_t) 0x20000000UL)     /* 512 MB */
 #endif
 
 static char *current_break = (char *) 0;
