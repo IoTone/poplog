@@ -23,7 +23,7 @@ fi
 notes_for() {
     case "$1" in
         corepop-x86_64-linux)
-            echo "x86-64 Linux (LP64, glibc); upstream backend" ;;
+            echo "x86-64 Linux (LP64, glibc); re-blessed 2026-12 with the heap reserve: runs under SELinux (no execheap) and Docker's default seccomp (no personality call)" ;;
         corepop-aarch64-linux)
             echo "AArch64 Linux, generic armv8-a; built on Raspberry Pi 5 (16 KB pages -- loads on 4 KB kernels too); re-blessed 2026-10 with the struct STATB layout fix" ;;
         corepop-aarch64-darwin)

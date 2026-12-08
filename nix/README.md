@@ -128,7 +128,7 @@ full `tools/ci/build-and-verify.sh` from it passes.
 
 | seed | sha256 | from commit | built on | date |
 | --- | --- | --- | --- | --- |
-| `corepop-x86_64-linux` | `c3735331` | (upstream) | -- | -- |
+| `corepop-x86_64-linux` | `ef2a960f` | `684904c` | Ubuntu 18.04 container (glibc 2.27, gcc 8) on x86-64 Ubuntu 22.04 | 2026-12-08 |
 | `corepop-aarch64-linux` | `285286f6` | `424643f` | Raspberry Pi 5, DietPi | 2026-10-14 |
 | `corepop-riscv64-linux` | `f7ab20d5` | `424643f` tree | Cloud-V riscv64 host | 2026-10-14 |
 | `corepop-aarch64-darwin` | `491a744c` | `424643f` | Apple Silicon macOS | 2026-10-14 |
@@ -142,6 +142,18 @@ the *seed's* layout.  With a pre-fix seed those dates were nanosecond
 counts -- members of a library built this afternoon listed as 1996 --
 which makes every incremental staleness decision meaningless.  See
 `docs/bugs/aarch64-stat-layout.md`.
+
+The x86-64 seed was the upstream binary until 2026-12, when it was
+replaced because it could not run on an SELinux-enforcing host or under
+Docker's default seccomp profile: its heap was the program break, made
+executable through `personality(2)`. The new one takes a fixed anonymous
+reserve instead and makes no personality call. See
+`docs/bugs/linux-selinux-execheap.md`. It was built in an Ubuntu 18.04
+container so that it needs nothing newer than `GLIBC_2.15`; the same
+commit built on the 22.04 host needed `GLIBC_2.34` (`dlopen`, `stat`,
+`__libc_start_main`), which would have ended bootstrapping on Debian 11,
+Ubuntu 20.04 and RHEL 8. The build in the container ran the old seed, so
+it needed `--security-opt seccomp=unconfined`; nothing after it does.
 
 So when refreshing a seed, check it before vendoring it: `sys_file_stat`
 on a file whose size is a multiple of no block size must return that
