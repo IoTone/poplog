@@ -2225,6 +2225,26 @@ static int pop_break_init(void) {
     return 0;
 }
 
+/* Claim the reserve before anything else can map into it.  Shared library
+   initialisers run before main, and some allocate: libX11 1.8 and later
+   calls XInitThreads from its constructor, which mallocs.  Poplog's malloc
+   takes that memory from sbrk, and with address randomisation on, the
+   program break starts anywhere in the first 1 GB, usually inside the
+   reserve.  The page sbrk got there then made the reservation fail at
+   start-up, in about four runs of five on riscv64 with X linked.  The
+   executable's .preinit_array runs before every library initialiser;
+   after it, an sbrk that would grow into the reserve fails, and
+   get_ext_mem_block takes the memory from mmap instead.  (libpop.a is only
+   ever linked into executables; .preinit_array is refused in a shared
+   library.) */
+static void pop_break_preinit(int argc, char **argv, char **envp) {
+    (void) argc; (void) argv; (void) envp;
+    (void) pop_break_init();
+}
+__attribute__((section(".preinit_array"), used))
+static void (*const pop_break_preinit_entry)(int, char **, char **)
+    = pop_break_preinit;
+
 int _pop_brk(char *new_break) {
     if (pop_break_init() == -1) return -1;
     pop_break_trace("brk", new_break);
