@@ -39,13 +39,6 @@ for tool in cc make curl tar; do
     command -v "$tool" >/dev/null 2>&1 || note "no $tool on PATH"
 done
 
-# riscv64 restores a saved image at a fixed address: the whole build, popc
-# included, has to run with ASLR off.
-if [ "$(uname -m)" = riscv64 ]; then
-    command -v setarch >/dev/null 2>&1 || \
-        note "no setarch (riscv64 needs 'setarch -R'; Debian: util-linux)"
-fi
-
 # ---- headers --------------------------------------------------------------
 # The installer smoke test builds both C shims, and the engine links
 # against ncurses; all three are dev packages that a minimal board image

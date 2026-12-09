@@ -31,10 +31,10 @@ build-up reference; everything in it is done.)
   randomised program break collided with them. An engine built since then
   keeps its heap in a fixed reserve claimed before anything else maps
   memory, and needs no `setarch` (`docs/bugs/linux-selinux-execheap.md`).
-  The build still needs it while it bootstraps from a seed older than
-  that, because `popc`, `poplink` and `poplibr` run the seed;
-  `tools/ci/build-and-verify.sh` re-executes itself under `setarch -R` for
-  that reason.
+  The riscv64 seed in corepops-2026.12.1 is such an engine, so neither
+  the build nor CI uses `setarch` any more. A build bootstrapping from an
+  older seed still needs `setarch -R make`, because `popc`, `poplink` and
+  `poplibr` run the seed.
 * `POP__as` points at a wrapper adding `-march=rv64gc`
   (`#!/bin/sh` … `exec as -march=rv64gc "$@"`).
 * After a **genproc/asmout/sysdefs** change, rebuild `popc` FIRST

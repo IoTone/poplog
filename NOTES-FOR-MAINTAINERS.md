@@ -229,13 +229,14 @@ and `src.olb` removed from the wrong tree, 2026-10-14).  Run `./configure`
 in the copy first — `grep -c <copy-name> Makefile` is a two-second check
 that it took.
 
-On riscv64, when bootstrapping from a seed older than 2026-12, drive
-`make` itself under `setarch -R`, not just the engine: the build runs
-`popc` and `poplink`, which are saved images of the seed, so a bare
-`make stamp_new_corepop` dies with "Segmentation fault (core dumped)" in
-the `popc -c -nosys` step and nothing says why.  Seeds from 2026-12 on,
-and every engine built since, keep their heap in a fixed reserve and need
-no `setarch`.  See `PORTING-RISCV64-LINUX.md`.
+On riscv64, when bootstrapping by hand from a seed older than
+corepops-2026.12.1, drive `make` itself under `setarch -R`, not just the
+engine: the build runs `popc` and `poplink`, which are saved images of the
+seed, so a bare `make stamp_new_corepop` dies with "Segmentation fault
+(core dumped)" in the `popc -c -nosys` step and nothing says why.  The
+riscv64 seed in corepops-2026.12.1, and every engine built since 2026-12,
+keep their heap in a fixed reserve and need no `setarch`; CI replaces a
+kept seed that is not the pinned one.  See `PORTING-RISCV64-LINUX.md`.
 
 ## Build snapshots (poplog-builds)
 
