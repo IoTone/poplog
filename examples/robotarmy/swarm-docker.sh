@@ -82,7 +82,9 @@ done
 i=0
 while [ $i -lt "$ROBOTS" ]; do
     docker wait "fleet-robot-$i" >/dev/null
-    docker logs "fleet-robot-$i" 2>&1 | grep 'done' || true
+    # Pop's printer wraps long lines; join the report back into one
+    docker logs "fleet-robot-$i" 2>&1 | sed -n '/done/,$p' | tr -s '\n' ' '
+    echo
     i=$((i + 1))
 done
 docker rm -f fleet-watch >/dev/null
@@ -92,17 +94,22 @@ docker run --rm -v "$vol:/tmp" "$IMAGE" \
 docker run --rm -v "$vol:/tmp" -v "$OUT:/out" "$IMAGE" \
     cp /tmp/swarm.ppm /out/swarm.ppm
 
-# R over the second half of the run, when the fleet has had time to settle
+# R over the second half of the run, when the fleet has had time to settle.
+# The watcher is killed, not asked to stop, so its last line may be cut off:
+# only whole "<microtime> <R>" lines count.
 if [ -s "$OUT/R.log" ]; then
-    awk '{ r[NR] = $2 } END {
-        if (NR == 0) exit;
+    awk 'NF == 2 && $1 ~ /^[0-9]+$/ { t[++m] = $1; r[m] = $2 } END {
+        if (m == 0) exit;
         lo = 1; hi = 0; s = 0; n = 0;
-        for (i = int(NR / 2) + 1; i <= NR; i++) {
+        for (i = int(m / 2) + 1; i <= m; i++) {
             s += r[i]; n++;
             if (r[i] < lo) lo = r[i]; if (r[i] > hi) hi = r[i];
         }
         printf "R over the last half (%d samples): mean %.3f, min %.3f, max %.3f\n",
                n, s / n, lo, hi
+        for (i = 1; i <= m && r[i] < 0.9; i++) ;
+        if (i <= m) printf "R first above 0.9 %.1f s after every robot was heard\n",
+                           (t[i] - t[1]) / 1000000
     }' "$OUT/R.log"
 else
     echo "the watcher logged nothing: it only logs once every robot has reported"
