@@ -163,6 +163,21 @@ themselves (glibc 2.39 and 2.41) they needed `GLIBC_2.38`, for
 was then accepted on its own hardware, the Pi and machine1, by the rules
 above. The riscv64 one is the first seed that runs without `setarch -R`.
 
+Building the next one the same way needs one more setting. A seed or
+engine from 2026-12 on claims its heap at `0x10000000`-`0x70000000` at
+start-up, and under qemu-user 6.2 (Ubuntu 22.04's) a 64-bit guest shares
+the host's addresses while qemu itself is a static, non-PIE x86-64 program
+whose own memory lies in that range. Every start then fails with
+"Poplog: cannot reserve the heap region at 0x10000000". Move the guest
+out of the way:
+
+```sh
+docker run --platform linux/arm64 -e QEMU_GUEST_BASE=0x4000000000 ...
+```
+
+Real hardware is not affected, and 32-bit guests are not either: qemu
+gives those a separate reserved address space.
+
 So when refreshing a seed, check it before vendoring it: `sys_file_stat`
 on a file whose size is a multiple of no block size must return that
 size and an mtime in living memory, and `poplibr -ld` on a freshly built
