@@ -1,0 +1,110 @@
+#!/bin/sh
+# swarm-docker.sh -- run the Kuramoto swarm with every robot in its own
+# container, on one Docker bridge network, and report how well it locked.
+#
+#   git archive HEAD | docker build -t poplog-fleet -f examples/robotarmy/Dockerfile -
+#   examples/robotarmy/swarm-docker.sh
+#
+# A passive watcher in one more container logs the order parameter R (1.0
+# is a fleet in perfect step).  Robots write their phase histories to a
+# shared volume, and a last container renders them as swarm.ppm.
+#
+# Environment:
+#   ROBOTS         robots to run                     (default 6)
+#   SWARM_SECONDS  how long each robot runs          (default 30)
+#   SWARM_K        coupling strength, 0 = uncoupled  (default 2.2)
+#   SWARM_TICK     milliseconds a tick               (default 20)
+#   IMAGE          image to run                      (default poplog-fleet)
+#   OUT            where R log and swarm.ppm go      (default ./swarm-docker-out)
+#
+# No --security-opt anywhere: the containers run under Docker's default
+# seccomp profile.
+
+set -eu
+
+ROBOTS=${ROBOTS:-6}
+SWARM_SECONDS=${SWARM_SECONDS:-30}
+SWARM_K=${SWARM_K:-2.2}
+SWARM_TICK=${SWARM_TICK:-20}
+IMAGE=${IMAGE:-poplog-fleet}
+OUT=${OUT:-$PWD/swarm-docker-out}
+NET=poplog-fleet
+SUBNET=172.31.99            # robots at .10, .11, ...; the watcher at .5
+WATCH_PORT=9940
+
+mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
+vol=poplog-fleet-$$
+
+cleanup() {
+    i=0
+    while [ $i -lt "$ROBOTS" ]; do
+        docker rm -f "fleet-robot-$i" >/dev/null 2>&1 || true
+        i=$((i + 1))
+    done
+    docker rm -f fleet-watch >/dev/null 2>&1 || true
+    docker network rm "$NET" >/dev/null 2>&1 || true
+    docker volume rm "$vol" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+cleanup
+
+docker network create --subnet "$SUBNET.0/24" "$NET" >/dev/null
+docker volume create "$vol" >/dev/null
+
+hosts=""
+i=0
+while [ $i -lt "$ROBOTS" ]; do
+    hosts="${hosts:+$hosts,}$SUBNET.$((10 + i))"
+    i=$((i + 1))
+done
+
+echo "fleet of $ROBOTS robots, one container each, on $NET"
+echo "  K $SWARM_K   tick ${SWARM_TICK}ms   ${SWARM_SECONDS}s"
+
+rm -f "$OUT/R.log"
+docker run -d --name fleet-watch --network "$NET" --ip "$SUBNET.5" \
+    -v "$OUT:/out" -e SWARM_WATCH_LOG=/out/R.log \
+    "$IMAGE" ./poplog basepop11 examples/robotarmy/swarm.p \
+    --watch "$ROBOTS" "$WATCH_PORT" >/dev/null
+
+i=0
+while [ $i -lt "$ROBOTS" ]; do
+    docker run -d --name "fleet-robot-$i" --network "$NET" \
+        --ip "$SUBNET.$((10 + i))" -v "$vol:/tmp" \
+        -e SWARM_SECONDS="$SWARM_SECONDS" -e SWARM_K="$SWARM_K" \
+        -e SWARM_TICK="$SWARM_TICK" \
+        "$IMAGE" ./poplog basepop11 examples/robotarmy/swarm.p \
+        "$i" "$ROBOTS" "$hosts" "$SUBNET.5:$WATCH_PORT" >/dev/null
+    i=$((i + 1))
+done
+
+i=0
+while [ $i -lt "$ROBOTS" ]; do
+    docker wait "fleet-robot-$i" >/dev/null
+    docker logs "fleet-robot-$i" 2>&1 | grep 'done' || true
+    i=$((i + 1))
+done
+docker rm -f fleet-watch >/dev/null
+
+docker run --rm -v "$vol:/tmp" "$IMAGE" \
+    ./poplog basepop11 examples/robotarmy/swarm.p --render "$ROBOTS" >/dev/null
+docker run --rm -v "$vol:/tmp" -v "$OUT:/out" "$IMAGE" \
+    cp /tmp/swarm.ppm /out/swarm.ppm
+
+# R over the second half of the run, when the fleet has had time to settle
+if [ -s "$OUT/R.log" ]; then
+    awk '{ r[NR] = $2 } END {
+        if (NR == 0) exit;
+        lo = 1; hi = 0; s = 0; n = 0;
+        for (i = int(NR / 2) + 1; i <= NR; i++) {
+            s += r[i]; n++;
+            if (r[i] < lo) lo = r[i]; if (r[i] > hi) hi = r[i];
+        }
+        printf "R over the last half (%d samples): mean %.3f, min %.3f, max %.3f\n",
+               n, s / n, lo, hi
+    }' "$OUT/R.log"
+else
+    echo "the watcher logged nothing: it only logs once every robot has reported"
+fi
+echo "phase plot: $OUT/swarm.ppm"
