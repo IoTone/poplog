@@ -168,6 +168,9 @@ repository root.
 \code{chainnet.p} & 8 & Backtracking across machines: the org chart split across nodes, put back together by Prolog's own backtracking\\
 \code{sightnet.p} & 8 & What the fleet has seen lately: sightings that expire, windowed and deduplicated, held by no one node\\
 \code{vision.p} & 8 & A classifier small enough to be honest: trained in Pop-11 on real pixels, identical to six decimals on three architectures\\
+\midrule
+\code{Dockerfile} & 10 & The fleet image: Poplog built from the tree and its vendored seed, plus the crypto shim, under Docker's default security settings\\
+\code{swarm-docker.sh} & 10 & The swarm with one robot per container on a bridge network, a watcher logging $R$, and a rendered phase plot\\
 \bottomrule
 \end{tabular}
 \end{center}

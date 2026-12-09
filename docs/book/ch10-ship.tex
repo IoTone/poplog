@@ -1,0 +1,274 @@
+\chapter{The fleet ships}
+
+Until now every robot in this book has run on a machine somebody set up by
+hand. A fleet does not stay that way. Robots get shipped: in a container,
+onto a server somebody else hardened, onto whatever laptop is in the field
+kit. This chapter is about the places Poplog could not go until late 2026
+and now can --- a Docker container with its default security settings, a
+host enforcing SELinux, and Windows 11 --- and about what was standing in
+the way, because it was the same thing for the first two, and it was in
+the oldest part of the system.
+
+\section{A robot in a container}
+
+\ghfile{Dockerfile} builds Poplog from the tree, bootstrapped from the
+vendored seed for the machine's architecture, and adds the crypto shim the
+fleet signs its datagrams with. The whole recipe is one \code{RUN}:
+
+\begin{sh}
+FROM debian:bookworm-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+        gcc make libc6-dev libncurses-dev libssl-dev pkg-config
+WORKDIR /poplog
+COPY . .
+RUN cp nix/seeds/corepop-x86_64-linux target/pop/corepop \
+ && ./configure --with_no_x && make all && make buildclean \
+ && tools/build-popcrypto.sh
+\end{sh}
+
+\noindent (The real file picks the seed by \code{uname -m}, so the same
+recipe builds on arm64 and riscv64.) Build it from the repository root,
+with \code{git archive} supplying the context so that exactly the committed
+tree goes in and no build products do:
+
+\begin{sh}
+git archive HEAD | docker build -t poplog-fleet -f examples/robotarmy/Dockerfile -
+\end{sh}
+
+\noindent On an eight-core x86-64 machine the whole thing, apt and the four
+languages included, takes about half a minute and gives a 381\,MB image. Then:
+
+\begin{repl}
+$ echo 'vars x = initv(20000); length(x) =>' | docker run --rm -i poplog-fleet ./poplog pop11
+** 20000
+\end{repl}
+
+That is the unremarkable result. What makes it worth a section is the
+command line: no \code{-{}-security-opt}, no \code{-{}-privileged}, nothing
+added. Run the same expression through the seed that shipped before
+December 2026, in the same Docker with the same defaults:
+
+\begin{repl}
+$ echo 'vars x = initv(20000); length(x) =>' | docker run --rm -i ... /s/corepop
+WARNING: Couldn't re-execute Poplog with the proper personality flags
+(maybe /proc isn't mounted?). Trying to continue anyway.
+
+<<<<<<< Access Violation: PC = 00000000185FF160, Addr = 00000000185FF160,
+        Code = 2 >>>>>>>
+\end{repl}
+
+\noindent And \code{docker build} cannot be given a security option at
+all, so before December you could not build Poplog in a Dockerfile, only
+in a container started with \code{seccomp=unconfined}.
+
+\section{Why it could not, until December}
+
+Poplog generates machine code into its own heap and runs it there, and
+its saved images record absolute heap addresses. For as long as it had run
+on Linux its heap had been the \emph{program break} --- the region \code{brk(2)}
+grows --- and two flags made that work. At start-up \code{linux\_setper}
+called \code{personality(2)} to set \code{READ\_IMPLIES\_EXEC}, so that
+every page the break gained was executable, and \code{ADDR\_NO\_RANDOMIZE},
+re-executing itself so that the break started at the same address every
+run.
+
+Both stopped being acceptable, separately:
+
+\begin{itemize}
+\item \textbf{Docker's default seccomp profile} allows \code{personality}
+  only for a handful of harmless values (0, \code{0x8}, \code{0x20000},
+  \code{0x20008} and \code{0xffffffff}, the query). Poplog's flags are not
+  among them, so the call fails, the warning above is printed, and the
+  first instruction executed in the heap faults: the PC and the faulting
+  address are the same number.
+\item \textbf{SELinux} on the RHEL and Fedora family refuses
+  \code{execheap}: adding execute permission to a page of the brk heap
+  that lacks it. Ordinary heap pages never asked, because the break
+  delivered them executable. But one page above the user stack is locked
+  \code{PROT\_NONE}, so that popping an empty stack faults and becomes a
+  mishap, and every time the heap grew that page was unlocked with
+  \code{mprotect(\ldots, READ|WRITE|EXEC)}. That one call is refused. The
+  result was discarded, so the failure surfaced later and elsewhere: the
+  first write past the old data segment, on the host as well as in any
+  container (issue \#85).
+\end{itemize}
+
+The fix stops using the break. The heap is now a \textbf{fixed anonymous
+reserve}: on 64-bit Linux, 1.5\,GB at \code{0x10000000}, mapped
+\code{PROT\_NONE} with \code{MAP\_FIXED\_NOREPLACE} (so it can never
+silently overwrite something already there) and opened in pages as the
+heap grows, with \code{mprotect} to read, write and execute. That is
+\code{execmem}, which SELinux allows by default, not \code{execheap},
+which it does not. \code{\_pop\_brk} and \code{\_pop\_sbrk} emulate the
+break over the reserve, so the rest of the memory manager did not change,
+and \code{personality} is never called. From inside a container:
+
+\begin{repl}
+: sysobey('grep -e "^[1-6]" /proc/' sys_>< poppid sys_>< '/maps');
+10000000-1004f000 r-xs 00001000 00:8c 36447131   /poplog/target/psv/startup.psv
+1004f000-1005c000 rwxp 00050000 00:8c 36447131   /poplog/target/psv/startup.psv
+1005c000-1007b000 rwxp 00000000 00:00 0
+1007b000-1007c000 rwxp 0005d000 00:8c 36447131   /poplog/target/psv/startup.psv
+1007c000-100fe000 rwxp 00000000 00:00 0
+100fe000-70000000 ---p 00000000 00:00 0          [heap]
+\end{repl}
+
+\noindent The saved image restored at the bottom of the reserve, the heap
+grown above it, and the rest still reserved up to \code{0x70000000}. The
+kernel labels that last region \code{[heap]} because it sits where the break
+would be: claiming the reserve moves the break out of the way.
+
+The same change went into every Linux target: x86-64, arm64, riscv64,
+i386 and 32-bit ARM, where the reserve is 512\,MB, ending at
+\code{0x30000000}, below where qemu puts a 32-bit ARM stack. riscv64 had
+never called \code{personality}; it had been run under \code{setarch -R}
+instead, every command, and no longer needs it.
+
+\subsection{The page that arrived first}
+
+The first version of the fix passed every test in CI and then failed on a
+current Debian, at start-up, with ``cannot reserve the heap region at
+\code{0x10000000}''. Something had already mapped a page there.
+
+It was libX11. From version~1.8 the library runs a constructor when it is
+loaded, and that constructor calls \code{XInitThreads}, which calls
+\code{malloc}, which in a Poplog process is Poplog's own allocator, which
+took a page from \code{sbrk}, at a randomised break that usually lay
+inside the reserve --- on riscv64 in four starts of five. So a library
+Poplog had asked for nothing had moved into the reserve before Poplog's
+\code{main} ran.
+CI missed it because its runners build without X; so did the first
+SELinux test, built \code{-{}-with\_no\_x}.
+
+The cure is to claim the reserve before any library constructor runs. An
+ELF executable's \code{.preinit\_array} is run by the loader before the
+constructors of the shared libraries it loads, so the claim now happens
+there. Poplog's runtime support is linked only into executables, never
+into a shared library, which is the one place \code{.preinit\_array} is
+allowed.
+
+\subsection{A seed must not need a newer libc}
+
+Each fix needed new seeds, and the new seeds nearly broke something else.
+A seed built on a current system picks up the newest glibc symbol versions
+in use there: arm64 and riscv64 seeds built on their own boards needed
+\code{GLIBC\_2.38}, where the seeds they replaced needed
+\code{GLIBC\_2.34}, which would have ended bootstrapping on every older
+distribution. So the seeds were built in old-userland containers --- Ubuntu
+18.04 for x86-64 (which needs only \code{GLIBC\_2.15}), Ubuntu 22.04 under
+qemu for the other two --- and then each was accepted on its own real
+hardware. The release is \code{corepops-2026.12.1}.
+
+\section{The fleet in containers}
+
+Chapter~8's swarm needs nothing but UDP and a host list, so it runs
+unchanged with one robot per container.
+\ghfile{swarm-docker.sh} puts six robots on a Docker bridge network,
+each at a fixed address, with a passive watcher in a seventh container
+logging the order parameter $R$:
+
+\begin{repl}
+$ examples/robotarmy/swarm-docker.sh
+fleet of 6 robots, one container each, on poplog-fleet
+  K 2.2   tick 20ms   30s
+robot 0 done -- heard 7316 peer messages over 1485 ticks (30.02 s), 0 sends dropped
+...
+robot 5 done -- heard 7314 peer messages over 1485 ticks (30.016 s), 0 sends dropped
+R over the last half (145 samples): mean 0.972, min 0.971, max 0.972
+R first above 0.9 1.0 s after every robot was heard
+\end{repl}
+
+\noindent And with the coupling turned off, as a control:
+
+\begin{center}
+\footnotesize
+\begin{tabular}{lrrrl}
+\toprule
+\textbf{Run} & \textbf{mean $R$} & \textbf{min} & \textbf{max} & \textbf{where}\\
+\midrule
+six containers, $K = 2.2$   & \textbf{0.972} & 0.971 & 0.972 & one host, Docker 29.1\\
+six containers, $K = 0$     & 0.180 & 0.001 & 0.807 & one host, Docker 29.1\\
+six robots, three machines  & 0.972 & 0.970 & 0.975 & \S8.5, three architectures\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The match with the last row is not a coincidence, and it is the useful
+thing in the table. For a locked fleet, $R$ settles where the spread of
+the robots' natural rhythms and the coupling strength put it, whatever the
+fleet runs on: six robots with the rhythms in \ghfile{swarm.p} and
+$K = 2.2$ hold $0.972$ in separate network namespaces on one host, just as
+they did across three machines and three architectures. Uncoupled, $R$
+just records which robots happen to pass each other.
+
+\section{Windows 11}
+
+Windows was the last platform this book listed as not ported. It is now a
+\textbf{64-bit Cygwin program}: the same \code{configure} and the same
+\code{Makefile}, Cygwin's gcc, and \code{cygwin1.dll} at run time. No WSL,
+no Docker, no Visual Studio. \code{INSTALL-WINDOWS.md} is the five-step
+recipe; in a Cygwin shell it comes down to
+
+\begin{sh}
+cp nix/seeds/corepop-x86_64-cygwin target/pop/corepop.exe
+./configure --with_no_x        # or --experimental-graphics
+make all
+\end{sh}
+
+\noindent The processor is the same, so the x86-64 code generator is used
+unchanged. Everything that differs is the operating system, and three
+differences took most of the work:
+
+\begin{itemize}
+\item \textbf{The C calling convention.} Windows passes four arguments in
+  registers, not six, in a different order, with 32 bytes of shadow space,
+  and expects \code{rsi} and \code{rdi} preserved. Every call between Pop
+  and C goes through a few hand-written assembly routines, so the change
+  was confined to those, under a \code{WIN64\_ABI} conditional, leaving the
+  System~V path untouched.
+\item \textbf{Faults.} Poplog turns a fault in Pop code into a mishap by
+  rewriting the faulting PC from inside a signal handler. Cygwin's
+  signals ignore such a rewrite and re-run the faulting instruction for
+  ever (300,000 times in five seconds, measured). A Win32 \emph{vectored
+  exception handler} may rewrite the PC, so on Windows that is the
+  error-signal path, claiming only faults that are Poplog's and passing
+  the rest on to Cygwin, which uses access violations internally.
+\item \textbf{Names and structures.} \code{exload} finds C symbols through
+  \code{dlsym}, and on Windows a module handle names one module, so it now
+  searches them all. And Cygwin's \code{hostent}, \code{servent} and
+  \code{linger} are Winsock's, with 16-bit fields where Unix has
+  \code{int}: \code{LIB UNIX\_SOCKETS} rejected every host name until it
+  learned their layout.
+\end{itemize}
+
+Graphics is the Dear ImGui path the macOS and Linux builds already have,
+with a third backend --- Win32 for the window, Direct3D~11 to draw, and
+its software rasteriser WARP when there is no GPU --- so \code{LIB POPGFX}
+and \code{LIB RC\_GRAPHIC} needed no change.
+
+The port was validated on one machine, a Windows~11 laptop with Cygwin
+3.6.12, on 20 November 2026, and these are its recorded results rather
+than runs repeated for this edition: \code{tools/validate-cygwin.sh}
+passes 48 of 48 gates with graphics; \code{tools/test-libs.sh} passes 19
+of 19 suites, 513 checks; and the programs under \code{examples/} were
+run, the Robot Army included, except two: \ghfile{counsel.p}, which needs
+an adviser, and \ghfile{swarm-live.sh}, which needs several machines. The
+benchmarks show the pattern every other machine shows --- native code five
+to nine times CPython on calls, integer loops and list building --- so
+nothing about Windows moved a workload from one side of that line to the
+other. The port is marked \emph{experimental}: one machine, and nobody has
+yet clicked in its graphics window.
+
+\section{What this is really showing}
+
+The fix that let the fleet into containers and onto hardened hosts was
+not a container feature. It was the decision, made decades ago, that the
+heap is the program break and that the kernel should be asked to make it
+executable --- reasonable then, and quietly refused now by two different
+security mechanisms, for two different reasons. A fixed reserve asks the
+kernel for less: one region, claimed first, opened page by page. The
+Windows port is the same lesson from the other side. The language, the
+compiler and the code generator moved unchanged; what had to be written
+again was the thin layer where Poplog meets the operating system, and most
+of the work was finding exactly where that layer ran.
