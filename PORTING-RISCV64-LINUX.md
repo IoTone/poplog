@@ -26,9 +26,15 @@ build-up reference; everything in it is done.)
 
 ## Build / run (native, on the RISC-V box)
 
-* Every invocation runs under **`setarch -R`** (ASLR off): Poplog restores its
-  `.psv` images — and `basepop11` its own saved state — at FIXED virtual
-  addresses, which collide with the program/stack mapping under ASLR.
+* Until 2026-12 every invocation ran under **`setarch -R`** (ASLR off):
+  Poplog restores its `.psv` images at FIXED virtual addresses, and the
+  randomised program break collided with them. An engine built since then
+  keeps its heap in a fixed reserve claimed before anything else maps
+  memory, and needs no `setarch` (`docs/bugs/linux-selinux-execheap.md`).
+  The build still needs it while it bootstraps from a seed older than
+  that, because `popc`, `poplink` and `poplibr` run the seed;
+  `tools/ci/build-and-verify.sh` re-executes itself under `setarch -R` for
+  that reason.
 * `POP__as` points at a wrapper adding `-march=rv64gc`
   (`#!/bin/sh` … `exec as -march=rv64gc "$@"`).
 * After a **genproc/asmout/sysdefs** change, rebuild `popc` FIRST

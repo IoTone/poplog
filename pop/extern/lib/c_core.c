@@ -1556,7 +1556,7 @@ static BLOCKP get_pop_mem_block(unsigned nbytes) {
 struct FREESET popsys_freeset = {NULL, get_pop_mem_block};
 
 
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(__linux__)
 #include <sys/mman.h>
 #endif
 
@@ -1579,7 +1579,7 @@ static BLOCKP get_ext_mem_block(unsigned nbytes) {
     if (nbytes < __pop_malloc_min_alloc) nbytes = __pop_malloc_min_alloc;
     nbytes = (nbytes+mask) & ~mask;
     blkp = (BLOCKP) sbrk(nbytes);
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(__linux__)
     /* The break cannot always grow: with address randomisation on, the
        kernel may start it inside the Pop heap reserve (see _pop_brk), which
        then blocks it.  Blocks need not be contiguous, so take one from
@@ -2134,11 +2134,12 @@ char **_pop_environ(void) {
 #endif  /* __CYGWIN__ */
 
 
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(__linux__)
 
 /****************************************************************************
- * x86-64 Linux: emulate the memory break over a fixed reserve, so that
- * GET_REAL_BREAK / SET_REAL_BREAK (x86_64/sysdefs.p) work without brk(2).
+ * Linux, every architecture: emulate the memory break over a fixed reserve,
+ * so that GET_REAL_BREAK / SET_REAL_BREAK (<arch>/sysdefs.p) work without
+ * brk(2).
  *
  * The Pop heap used to be the program break, made executable by setting
  * READ_IMPLIES_EXEC with personality(2) and kept at a fixed address with
@@ -2158,8 +2159,19 @@ char **_pop_environ(void) {
  * with mprotect as the break rises.  Making anonymous memory executable is
  * SELinux "execmem", which ordinary and container domains have, and needs
  * no personality flags.  The address is fixed because saved images hold
- * absolute heap addresses; it is below 2 GB because the x86-64 backend has
- * only ever run with its heap there.  Same layout as the Cygwin reserve.
+ * absolute heap addresses.  It is below 2 GB because every backend ran its
+ * heap there when the heap was the break of a non-PIE executable, and the
+ * x86-64 backend depends on it (32-bit sign-extended addresses).  On 64-bit
+ * targets it is the Cygwin layout.  On 32-bit targets it is 512 MB, ending
+ * at 0x30000000: above the program break, which the kernel randomises
+ * within 32 MB of the executable; below 1 GB, where the legacy mmap layout
+ * (unlimited stack rlimit) starts shared libraries; and below qemu-user's
+ * 32-bit ARM layout, which puts the stack at 0x3f800000-0x40000000 and
+ * libraries just under it.  A 768 MB reserve ending at 1 GB failed there.
+ *
+ * The grain is the kernel's page size, which mprotect needs: 4 KB on most
+ * hosts, 16 KB on the Raspberry Pi 5, 64 KB on some arm64 servers.  Pop
+ * rounds the break to its own VPAGE_OFFS first.
  * See docs/bugs/linux-selinux-execheap.md.
  ****************************************************************************/
 
@@ -2172,10 +2184,15 @@ char **_pop_environ(void) {
 #endif
 
 #define POP_BREAK_BASE      ((char *) 0x10000000UL)
+#if defined(__LP64__)
 #define POP_BREAK_RESERVE   ((size_t) 0x60000000UL)     /* 1.5 GB */
-#define POP_BREAK_GRAIN     ((unsigned long) 4096)      /* == VPAGE_OFFS */
+#else
+#define POP_BREAK_RESERVE   ((size_t) 0x20000000UL)     /* 512 MB */
+#endif
 
 static char *current_break = (char *) 0;
+static unsigned long pop_break_grain = 0;
+extern int getpagesize(void);
 
 extern char *getenv(const char *);
 extern int snprintf(char *, size_t, const char *, ...);
@@ -2193,6 +2210,7 @@ static void pop_break_trace(const char *what, char *a) {
 static int pop_break_init(void) {
     void *got;
     if (current_break) return 0;
+    pop_break_grain = (unsigned long) getpagesize();
     pop_break_trace("reserving", POP_BREAK_BASE);
     /* NOREPLACE: never map over something already there (kernels before
        4.17 treat the flag as a hint, hence the address check) */
@@ -2210,11 +2228,31 @@ static int pop_break_init(void) {
     return 0;
 }
 
+/* Claim the reserve before anything else can map into it.  Shared library
+   initialisers run before main, and some allocate: libX11 1.8 and later
+   calls XInitThreads from its constructor, which mallocs.  Poplog's malloc
+   takes that memory from sbrk, and with address randomisation on, the
+   program break starts anywhere in the first 1 GB, usually inside the
+   reserve.  The page sbrk got there then made the reservation fail at
+   start-up, in about four runs of five on riscv64 with X linked.  The
+   executable's .preinit_array runs before every library initialiser;
+   after it, an sbrk that would grow into the reserve fails, and
+   get_ext_mem_block takes the memory from mmap instead.  (libpop.a is only
+   ever linked into executables; .preinit_array is refused in a shared
+   library.) */
+static void pop_break_preinit(int argc, char **argv, char **envp) {
+    (void) argc; (void) argv; (void) envp;
+    (void) pop_break_init();
+}
+__attribute__((section(".preinit_array"), used))
+static void (*const pop_break_preinit_entry)(int, char **, char **)
+    = pop_break_preinit;
+
 int _pop_brk(char *new_break) {
     if (pop_break_init() == -1) return -1;
     pop_break_trace("brk", new_break);
-    new_break = (char *) (((unsigned long) new_break + POP_BREAK_GRAIN - 1)
-                          & ~(POP_BREAK_GRAIN - 1));
+    new_break = (char *) (((unsigned long) new_break + pop_break_grain - 1)
+                          & ~(pop_break_grain - 1));
     if (new_break < POP_BREAK_BASE
         || new_break > POP_BREAK_BASE + POP_BREAK_RESERVE) {
         errno = ENOMEM;
@@ -2250,7 +2288,7 @@ char * _pop_sbrk(long nbytes) {
     return current_break;
 }
 
-#endif  /* __linux__ && __x86_64__ */
+#endif  /* __linux__ */
 
 
 #if defined(__APPLE__)
@@ -2984,83 +3022,17 @@ tmp[19] = arg19;
 
 #if defined(__linux__)
 
-/* Personality code, stolen from sbcl */
-
-/* Prototype for personality(2). Done inline here since the header file
- *  * for this isn't available on old versions of glibc. */
-int personality (unsigned long);
-
-#include <sys/utsname.h>
+/* Once personality code, from sbcl */
 
 void
 linux_setper(int argc, char * * argv, char * * envp)
 {
-/* Not x86-64: its heap is a fixed, explicitly executable reserve (see
-   _pop_brk), so it needs neither ADDR_NO_RANDOMIZE nor READ_IMPLIES_EXEC,
-   and Docker's default seccomp profile refuses both. */
-#if defined(__i386__) || defined(__arm__) || defined(__aarch64__)
-    struct utsname name;
-    int major_version = 2;
-    int minor_version = 6;
-    int patch_version = 12;
-    char *p;
-    uname(&name);
-    p = name.release;
-    /* Do not want <stdlib.h> here */
-    extern int atoi(const char *);
-    major_version = atoi(p);
-    p = strchr(p,'.')+1;
-    minor_version = atoi(p);
-    p = strchr(p,'.')+1;
-    patch_version = atoi(p);
-
-    if ((major_version == 2
-         /* Some old kernels will apparently lose unsupported personality
-            flags on exec() */
-         && ((minor_version == 6 && patch_version >= 11)
-             || (minor_version > 6)))
-        || major_version >= 3) {
-        int pers = personality(0xffffffffUL);
-        /* 0x40000 aka. ADDR_NO_RANDOMIZE */
-        if (!(pers & 0x40000)) {
-            int retval = personality(pers | 0x40000);
-            /* Allegedly some Linux kernels (the reported case was
-               "hardened Linux 2.6.7") won't set the new personality,
-               but nor will they return -1 for an error. So as a
-               workaround query the new personality...  */
-            int newpers = personality(0xffffffffUL);
-            /* ... and don't re-execute if either the setting resulted
-               in an error or if the value didn't change. Otherwise
-               this might result in an infinite loop. */
-            if (retval != -1 && newpers != pers) {
-                /* Use /proc/self/exe instead of trying to figure out
-                   the executable path from PATH and argv[0], since
-                   that's unreliable. We follow the symlink instead of
-                   executing the file directly in order to prevent top
-                   from displaying the name of the process as "exe". */
-                char runtime[PATH_MAX+1];
-                int i = readlink("/proc/self/exe", runtime, PATH_MAX);
-                if (i != -1) {
-                    runtime[i] = '\0';
-                    execve(runtime, argv, envp);
-                }
-            }
-            /* Either changing the personality or execve() failed.
-               Either way we might as well continue, and hope that
-               the random memory maps are ok this time around. */
-            {
-                char err_mess[] = "WARNING: Couldn't re-execute Poplog with"
-                            " the proper personality flags (maybe /proc"
-                            " isn't mounted?). Trying to continue anyway.\n";
-                write(2, err_mess, sizeof(err_mess)-1);
-            }
-        }
-        /* 0x0400000 is READ_IMPLIES_EXEC */
-        if (!(pers & 0x0400000)) {
-            personality(pers|= 0x0400000);
-        }
-    }
-#endif
+/* Nothing to do any more.  It used to set ADDR_NO_RANDOMIZE (re-executing
+   itself) and READ_IMPLIES_EXEC with personality(2), so that the program
+   break, then the Pop heap, started at the same address in every run and
+   was executable.  The heap is now a fixed, explicitly executable reserve
+   (see _pop_brk), and Docker's default seccomp profile refuses both flags
+   (docs/bugs/linux-selinux-execheap.md).  Kept because amain.s calls it. */
 }
 #elif defined(__APPLE__)
 /* macOS has no personality(2)/ADDR_NO_RANDOMIZE: PIE is mandatory on Darwin and

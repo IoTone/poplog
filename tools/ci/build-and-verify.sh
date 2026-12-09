@@ -56,9 +56,11 @@ esac
 # Bump this when a new corepops-YYYY.MM is published.
 seeds="${POP11_SEED_BASE_URL:-https://github.com/IoTone/poplog/releases/download/corepops-2026.12}"
 
-# riscv64 Poplog must run with ASLR off (PORTING-RISCV64-LINUX.md);
-# that includes popc during the engine build, so re-exec the whole
-# script under setarch -R once.
+# A riscv64 seed older than 2026-12 must run with ASLR off
+# (PORTING-RISCV64-LINUX.md), and popc, poplink and poplibr run the seed,
+# so re-exec the whole script under setarch -R once.  Drop this once the
+# pinned corepops carry the riscv64 seed with the heap reserve; set
+# POP11_CI_NOASLR=1 to skip it with such a seed already in place.
 if [ "$(uname -m)" = riscv64 ] && [ -z "$POP11_CI_NOASLR" ]; then
     POP11_CI_NOASLR=1 exec setarch -R sh "$0" "$@"
 fi

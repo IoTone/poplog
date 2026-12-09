@@ -129,11 +129,11 @@ full `tools/ci/build-and-verify.sh` from it passes.
 | seed | sha256 | from commit | built on | date |
 | --- | --- | --- | --- | --- |
 | `corepop-x86_64-linux` | `ef2a960f` | `684904c` | Ubuntu 18.04 container (glibc 2.27, gcc 8) on x86-64 Ubuntu 22.04 | 2026-12-08 |
-| `corepop-aarch64-linux` | `285286f6` | `424643f` | Raspberry Pi 5, DietPi | 2026-10-14 |
-| `corepop-riscv64-linux` | `f7ab20d5` | `424643f` tree | Cloud-V riscv64 host | 2026-10-14 |
+| `corepop-aarch64-linux` | `66f18909` | `6d6c055` | Ubuntu 22.04 arm64 container (glibc 2.35) under qemu on x86-64 Ubuntu 22.04; accepted on a Raspberry Pi 5 | 2026-12-09 |
+| `corepop-riscv64-linux` | `788a5ef3` | `6d6c055` | Ubuntu 22.04 riscv64 container (glibc 2.35) under qemu on x86-64 Ubuntu 22.04; accepted on machine1 (VisionFive) | 2026-12-09 |
 | `corepop-aarch64-darwin` | `491a744c` | `424643f` | Apple Silicon macOS | 2026-10-14 |
 
-The three non-x86 seeds were re-blessed together because each predated
+In 2026-10 the three non-x86 seeds were re-blessed together because each predated
 the `struct STATB` layout fix for its platform, and a stale seed is not
 merely old: `popc`, `poplink` and `poplibr` are symlinks to `corepop`
 (`Makefile.in:151-152`) and `sys_file_stat` is a built-in of the running
@@ -154,6 +154,14 @@ commit built on the 22.04 host needed `GLIBC_2.34` (`dlopen`, `stat`,
 `__libc_start_main`), which would have ended bootstrapping on Debian 11,
 Ubuntu 20.04 and RHEL 8. The build in the container ran the old seed, so
 it needed `--security-opt seccomp=unconfined`; nothing after it does.
+
+The arm64 and riscv64 seeds were replaced in 2026-12 for the same reason,
+with the same change made for every Linux target, and both were built in
+Ubuntu 22.04 containers under qemu on the x86-64 host: built on the boards
+themselves (glibc 2.39 and 2.41) they needed `GLIBC_2.38`, for
+`__isoc23_strtol`, where the seeds they replace needed `GLIBC_2.34`. Each
+was then accepted on its own hardware, the Pi and machine1, by the rules
+above. The riscv64 one is the first seed that runs without `setarch -R`.
 
 So when refreshing a seed, check it before vendoring it: `sys_file_stat`
 on a file whose size is a multiple of no block size must return that

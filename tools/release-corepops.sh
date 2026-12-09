@@ -25,11 +25,11 @@ notes_for() {
         corepop-x86_64-linux)
             echo "x86-64 Linux (LP64, glibc); re-blessed 2026-12 with the heap reserve: runs under SELinux (no execheap) and Docker's default seccomp (no personality call)" ;;
         corepop-aarch64-linux)
-            echo "AArch64 Linux, generic armv8-a; built on Raspberry Pi 5 (16 KB pages -- loads on 4 KB kernels too); re-blessed 2026-10 with the struct STATB layout fix" ;;
+            echo "AArch64 Linux, generic armv8-a; built in Ubuntu 22.04, accepted on a Raspberry Pi 5 (16 KB pages -- loads on 4 KB kernels too); re-blessed 2026-12 with the heap reserve: runs under SELinux and Docker's default seccomp" ;;
         corepop-aarch64-darwin)
             echo "Apple Silicon macOS (Mach-O, MAP_JIT); needs the allow-jit entitlement path, see PORTING-ARM64-M-SILICON-OSX.md; re-blessed 2026-10 with the struct STATB layout fix" ;;
         corepop-riscv64-linux)
-            echo "RISC-V RV64GC Linux (lp64d); built on a Cloud-V riscv64 host; re-blessed 2026-10 with the struct STATB layout fix" ;;
+            echo "RISC-V RV64GC Linux (lp64d); built in Ubuntu 22.04, accepted on a StarFive VisionFive; re-blessed 2026-12 with the heap reserve: runs under SELinux and Docker's default seccomp, and needs no setarch -R" ;;
         corepop-x86_64-cygwin)
             echo "x86-64 Windows 11, Cygwin runtime (PE, needs cygwin1.dll; install as target/pop/corepop.exe); experimental, see INSTALL-WINDOWS.md and PORTING-X86-64-WINDOWS.md" ;;
         *)  echo "" ;;
