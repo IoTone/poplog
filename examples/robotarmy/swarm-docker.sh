@@ -83,7 +83,7 @@ i=0
 while [ $i -lt "$ROBOTS" ]; do
     docker wait "fleet-robot-$i" >/dev/null
     # Pop's printer wraps long lines; join the report back into one
-    docker logs "fleet-robot-$i" 2>&1 | sed -n '/done/,$p' | tr -s '\n' ' '
+    docker logs "fleet-robot-$i" 2>&1 | sed -n '/done/,$p' | tr -s '\n\t' '  '
     echo
     i=$((i + 1))
 done
