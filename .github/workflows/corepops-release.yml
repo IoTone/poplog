@@ -5,6 +5,9 @@
 # hand-blessed bootstrap binaries; this workflow packages the ones already
 # vendored in the tagged commit -- it does not rebuild them, so the
 # release provenance is exactly that commit.
+#
+# --latest=false: the skill releases own `releases/latest`, which
+# tools/install-skill.sh downloads from; a seeds-only Latest breaks it.
 name: corepops-release
 
 on:
@@ -35,6 +38,7 @@ jobs:
           TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
           gh release create "$TAG" \
+            --latest=false \
             --title "Seed corepops $TAG" \
             --notes-file dist/corepops/RELEASE_NOTES.md \
             dist/corepops/corepop-* \

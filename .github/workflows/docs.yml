@@ -43,7 +43,7 @@ jobs:
         run: |
           mkdir -p target/pop
           curl -fL -o target/pop/corepop \
-            https://github.com/IoTone/poplog/releases/download/corepops-2026.10/corepop-x86_64-linux
+            https://github.com/IoTone/poplog/releases/download/corepops-2026.12/corepop-x86_64-linux
           chmod 755 target/pop/corepop
 
       - name: Build Poplog
