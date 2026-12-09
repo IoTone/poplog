@@ -172,14 +172,21 @@ logging the order parameter $R$:
 $ examples/robotarmy/swarm-docker.sh
 fleet of 6 robots, one container each, on poplog-fleet
   K 2.2   tick 20ms   30s
-robot 0 done -- heard 7316 peer messages over 1485 ticks (30.02 s), 0 sends dropped
+robot 0 done -- heard 7130 peer messages over 1456 ticks (30.021 s), 0 sends dropped
 ...
-robot 5 done -- heard 7314 peer messages over 1485 ticks (30.016 s), 0 sends dropped
-R over the last half (145 samples): mean 0.972, min 0.971, max 0.972
-R first above 0.9 1.0 s after every robot was heard
+robot 5 done -- heard 7133 peer messages over 1456 ticks (30.017 s), 0 sends dropped
+R over the settled half (143 samples): mean 0.971, min 0.970, max 0.973
+R first above 0.9 0.8 s after every robot was heard
 \end{repl}
 
-\noindent And with the coupling turned off, as a control:
+\noindent ``Settled'' is the second half of the run, stopping a second
+before the robots do: they finish one by one, and the watcher keeps a
+stopped robot's last phase, so $R$ falls in the last moments for a reason
+that has nothing to do with the fleet. (The first version of the script
+counted those moments, and reported a minimum of 0.706 for a fleet that
+had never left step.) Over eight runs the mean was 0.971 or 0.972 every
+time, the lowest single sample 0.954, and $R$ passed 0.9 within 0.7 to 1.0
+seconds. With the coupling turned off, as a control:
 
 \begin{center}
 \footnotesize
@@ -187,8 +194,8 @@ R first above 0.9 1.0 s after every robot was heard
 \toprule
 \textbf{Run} & \textbf{mean $R$} & \textbf{min} & \textbf{max} & \textbf{where}\\
 \midrule
-six containers, $K = 2.2$   & \textbf{0.972} & 0.971 & 0.972 & one host, Docker 29.1\\
-six containers, $K = 0$     & 0.180 & 0.001 & 0.807 & one host, Docker 29.1\\
+six containers, $K = 2.2$   & \textbf{0.971} & 0.970 & 0.973 & one host, Docker 29.1\\
+six containers, $K = 0$     & 0.196 & 0.007 & 0.860 & one host, Docker 29.1\\
 six robots, three machines  & 0.972 & 0.970 & 0.975 & \S8.5, three architectures\\
 \bottomrule
 \end{tabular}
@@ -198,8 +205,8 @@ The match with the last row is not a coincidence, and it is the useful
 thing in the table. For a locked fleet, $R$ settles where the spread of
 the robots' natural rhythms and the coupling strength put it, whatever the
 fleet runs on: six robots with the rhythms in \ghfile{swarm.p} and
-$K = 2.2$ hold $0.972$ in separate network namespaces on one host, just as
-they did across three machines and three architectures. Uncoupled, $R$
+$K = 2.2$ hold 0.971--0.972 in separate network namespaces on one host,
+and held 0.972 across three machines and three architectures. Uncoupled, $R$
 just records which robots happen to pass each other.
 
 \section{Windows 11}
