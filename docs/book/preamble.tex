@@ -147,7 +147,27 @@
     \draw[sketch] (6.5,3.8) -- (6.5,4.8); \draw[pen] (6.5,4.8) circle (0.5);
     \draw[sketch] (-1.5,-3) -- (-1.5,-5.5) (1.5,-3) -- (1.5,-5.5);
     \draw[sketch] (-2.5,-5.5) -- (-0.5,-5.5) (0.5,-5.5) -- (2.5,-5.5);
-  \else % 10 -- appendix: clipboard robot
+  \or % 10 -- climbing out of a shipping container (the fleet ships)
+    \node[sketch,minimum width=6mm,minimum height=4mm,inner sep=0] (body) at (-1,1.5) {};
+    % the container, door swung open on the right
+    \draw[sketch] (-9,-6) -- (5,-6) -- (5,0) -- (-9,0) -- cycle;
+    \draw[sketch] (-7,-6) -- (-7,0) (-5,-6) -- (-5,0) (-3,-6) -- (-3,0)
+                  (-1,-6) -- (-1,0) (1,-6) -- (1,0) (3,-6) -- (3,0);
+    \draw[sketch] (5,0) -- (8,1.5) -- (8,-4.5) -- (5,-6);
+    % the robot, half out of the roof hatch
+    \draw[sketch] (-3.2,3.5) -- (1.2,3.5) -- (1.2,7.5) -- (-3.2,7.5) -- cycle;
+    \draw[pen] (-2.1,5.6) circle (0.7); \draw[pen] (0.1,5.6) circle (0.7);
+    \draw[sketch] (-1,7.5) -- (-1,9); \draw[pen] (-1,9) circle (0.6);
+    \draw[sketch] (-4,1.5) -- (-6.5,0.2) (2,1.5) -- (4.5,4.5) -- (5.5,4);
+  \or % 11 -- walking off into the distance, satchel (where to go next)
+    \node[sketch,minimum width=6mm,minimum height=6mm,inner sep=0] (body) at (0,0) {};
+    \draw[pen] (-2.5,3) -- (2.5,3) -- (2.5,7.5) -- (-2.5,7.5) -- cycle (-1.2,5.5) circle (0.7); \draw[pen] (1.2,5.5) circle (0.7);
+    \draw[sketch] (0,7.5) -- (0.8,9.3);
+    \draw[sketch] (-3,1.5) -- (-3,-2.5) (3,1.5) -- (5.5,0);
+    \draw[sketch] (-5.5,-1.5) -- (-2,-1.5) -- (-2,1) -- (-5.5,1) -- cycle (-5.5,1) .. controls (-4,2.5) .. (-2,1);
+    \draw[sketch] (-1.2,-3) -- (-3,-6.5) (1.2,-3) -- (3,-6.5);
+    \draw[sketch] (-9,-6.5) -- (9,-6.5) (10.5,-6.5) -- (12,-6.5);
+  \else % 12 -- appendix: clipboard robot
     \node[sketch,minimum width=6mm,minimum height=6mm,inner sep=0] (body) at (0,0) {};
     \draw[pen] (-2.5,3) -- (2.5,3) -- (2.5,7) -- (-2.5,7) -- cycle (-1.1,5.2) circle (0.7); \draw[pen] (1.1,5.2) circle (0.7);
     \draw[sketch] (-1,4) -- (1,4);

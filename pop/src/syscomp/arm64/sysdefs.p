@@ -74,13 +74,19 @@ global constant macro (
     ;;; user stack is always at the true end of memory, so that user stack
     ;;; underflow produces a memory access violation.)
 
+    ;;; The break is emulated over a fixed anonymous reserve by
+    ;;; _pop_brk/_pop_sbrk in c_core.c: making the program break executable
+    ;;; needed personality(2), which Docker's default seccomp profile
+    ;;; refuses, and SELinux refuses to re-open its locked guard page
+    ;;; (docs/bugs/linux-selinux-execheap.md).
+
     GET_REAL_BREAK =
-        [procedure(); _extern sbrk(_0)@(b.r->vpage) endprocedure],
+        [procedure(); _extern _pop_sbrk(_0)@(b.r->vpage) endprocedure],
 
     SET_REAL_BREAK =
         [procedure(_break) -> _break;
             lvars _break = _break@(w.r->vpage);
-            if _extern brk(_break@(w->b)) == _-1 then
+            if _extern[SE] _pop_brk(_break@(w->b)) == _-1 then
                 _-1 -> _break
             endif
         endprocedure],

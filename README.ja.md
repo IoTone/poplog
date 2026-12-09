@@ -380,7 +380,7 @@ Apple Silicon macOS、RISC-V RV64GC Linux — 向けのブートストラップ
 
   https://github.com/IoTone/poplog/releases
 
-(例: `releases/download/corepops-2026.10/corepop-aarch64-linux`。シードの
+(例: `releases/download/corepops-2026.12.1/corepop-aarch64-linux`。シードの
 URL は `latest` ではなく corepops タグを指定します (`latest` は skill
 リリースが使用するため)。同じシードは Nix flake ビルド用に `nix/seeds/`
 以下にもベンダリングされています。)

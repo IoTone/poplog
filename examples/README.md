@@ -67,8 +67,12 @@ I am sorry to hear that you are depressed.
     My mother takes care of me.
 Tell me more about your family.
     It is raining today.                  <- no keyword: a stored memory returns
-Lets discuss further why your mother takes care of you.
+Lets discuss further why your boyfriend made you come here.
 ```
+
+The memory is a queue, so the first "my …" stashed is the first one
+back. That is the boyfriend, as in the paper ("Does that have anything
+to do with the fact that your boyfriend made you come here?").
 
 Type `bye`, `goodbye`, `quit`, or end-of-file (Ctrl-D) to leave. Swap in a
 different script by editing `doctor.txt`.
@@ -92,6 +96,21 @@ original under CPython 3.14 — **2.86x faster**, scalar code on both sides
 and the five Poplog traps it hit along the way — one of which turned out to be
 a real engine bug, [`random(n)` on 64-bit
 builds](../docs/bugs/random-int-64bit.md).
+
+### langpop — moved to its own repository
+
+A language tutor whose knowledge is a Prolog graph and whose student
+record is a Pop-11 overlay grew past what an example is: a prerequisite
+DAG under 577 items, a placement interview, a JSON-RPC server, printed
+study booklets, and audio scoring through a microphone. It is outside
+the Poplog language and too large to live here, so it was carved out
+with its history intact (56 commits, via git-filter-repo) into the
+[**pop-11-langpop**](https://github.com/IoTone/pop-11-langpop)
+repository, where development continues.
+
+What it needs from Poplog stays here: `lib/json` (json_object,
+2026-10-01) and `lib/jsonrpc` (2026-10-20), which it probes for at
+startup and names when they are missing.
 
 ## Graphics demos
 

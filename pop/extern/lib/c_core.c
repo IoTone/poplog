@@ -512,6 +512,12 @@ void (* _pop_sigaction(int sig, void (*handler)()))() {
     if (_pop_exclude_sigset && sigismember(_pop_exclude_sigset, sig))
         return((void (*)()) -2);
 
+#if defined(__CYGWIN__)
+    /* faults in Pop code are caught by a vectored exception handler, not by
+       this signal handler: see pop_win_fault.c */
+    extern void _pop_win_fault_init(void);
+    if (handler == _pop_errsig_handler) _pop_win_fault_init();
+#endif
     if (handler == _pop_errsig_handler)
         sigfillset(&sa.sa_mask);
     else
@@ -521,7 +527,7 @@ void (* _pop_sigaction(int sig, void (*handler)()))() {
 #ifdef SA_INTERRUPT
     sa.sa_flags |= SA_INTERRUPT;
 #endif
-#if defined(SVR4) && !defined(__sgi) || defined(__linux__)
+#if defined(SVR4) && !defined(__sgi) || defined(__linux__) || defined(__CYGWIN__)
     /* pass signal context information to handler */
     sa.sa_flags |= SA_SIGINFO;
 #endif
@@ -569,12 +575,12 @@ int set_libc_errno(int x) {
  *  Handler for error-type signals, i.e. QUIT, ILL, IOT, EMT, FPE, BUS, SEGV
  */
 
-#if defined(SVR4) || defined(__linux__) || defined(__NetBSD__) || defined(__APPLE__)
+#if defined(SVR4) || defined(__linux__) || defined(__NetBSD__) || defined(__APPLE__) || defined(__CYGWIN__)
 /* Default case for SVR4, but not (yet) used for SG IRIX */
 #if !defined(__sgi)
 #define _POP_ERRSIG_HANDLER_
 
-#if !(defined(__linux__) || defined(__NetBSD__) || defined(__APPLE__))
+#if !(defined(__linux__) || defined(__NetBSD__) || defined(__APPLE__) || defined(__CYGWIN__))
 #include <siginfo.h>
 #endif
 #if defined(__APPLE__)
@@ -613,6 +619,21 @@ int set_libc_errno(int x) {
 #endif
 #endif
 
+#if defined(__CYGWIN__)
+#include <stdio.h>          /* snprintf for the signal diagnostics */
+/* Cygwin's mcontext is the Windows CONTEXT record: named registers, no
+   gregs[] array and no greg_t. */
+#define POP_GREG_T      unsigned long
+#define POP_UC_PC(c)    ((c)->uc_mcontext.rip)
+/* Set by the vectored exception handler (pop_win_fault.c) around its call
+   of _pop_errsig_handler.  See the comment there. */
+extern int _pop_in_fault_handler;
+extern void _pop_win_fault_init(void);
+#else
+#define POP_GREG_T      greg_t
+#define POP_UC_PC(c)    ((c)->uc_mcontext.gregs[REG_PC])
+#endif
+
 #if defined(__NetBSD__)
 #define greg_t __greg_t
 #define gregs __gregs
@@ -622,6 +643,7 @@ int set_libc_errno(int x) {
 #if defined(__APPLE__)
 /* defined below, next to the break emulation whose bounds it needs */
 extern int _pop_wx_fixup(siginfo_t *info, ucontext_t *context);
+extern int pop_fault_trace(void);
 #endif
 
 void _pop_errsig_handler(int sig, siginfo_t *info, ucontext_t *context) {
@@ -630,6 +652,28 @@ void _pop_errsig_handler(int sig, siginfo_t *info, ucontext_t *context) {
 
     int code = 0;
     caddr_t addr = NULL;
+
+#if defined(__CYGWIN__)
+    /* This handler works by changing the saved PC.  Cygwin ignores such a
+       change when it returns from a signal handler: the faulting instruction
+       runs again and the handler is called again, for ever (measured:
+       tools/port-windows/spikes, S1).  Faults in Pop code therefore arrive
+       through the vectored exception handler in pop_win_fault.c, which calls
+       this function with a context it can act on.  If we are here by any
+       other route -- a fault inside the Cygwin DLL that it turned into a
+       signal, or an error signal sent with kill -- there is nothing useful
+       to do, and a process spinning silently is worse than one that says
+       so and stops. */
+    if (!_pop_in_fault_handler) {
+        char msg[160];
+        int n = snprintf(msg, sizeof msg,
+            "\nPoplog: signal %d (code %d, address %p) delivered outside the"
+            " fault handler; cannot recover\n",
+            sig, info ? info->si_code : -1, info ? info->si_addr : (void *) 0);
+        write(2, msg, n);
+        _exit(1);
+    }
+#endif
 
 #if defined(__APPLE__)
     /* Lazy W^X: a fetch/write fault on a Pop heap page may just need that
@@ -641,8 +685,10 @@ void _pop_errsig_handler(int sig, siginfo_t *info, ucontext_t *context) {
     /* diagnostic: every fatal signal reaching the Pop error machinery,
        with the GC-in-progress flag (an exception raised while
        _memory_is_corrupt is set is treated as fatal and can exit(1) without
-       managing to print anything -- errors.p Sys$-Raise_exception). */
-    if (context != NULL) {
+       managing to print anything -- errors.p Sys$-Raise_exception).
+       Only with POP_FAULT_TRACE set: an ordinary "STACK EMPTY" reaches
+       here too, and every one arrived wrapped in two register dumps. */
+    if (context != NULL && pop_fault_trace()) {
         extern unsigned long i_Sys_S_031memory__is__corrupt[]
             __asm__("i_Sys_S_031memory__is__corrupt");
         char fb[220];
@@ -732,10 +778,10 @@ void _pop_errsig_handler(int sig, siginfo_t *info, ucontext_t *context) {
 
 #if defined(i386)||defined(__x86_64__)
     if (sig == SIGFPE) {
-        extern greg_t __pop_fpe_handler;
+        extern POP_GREG_T __pop_fpe_handler;
         if (__pop_fpe_handler) {
             /* return to the handler and zero it */
-            context->uc_mcontext.gregs[REG_PC] = __pop_fpe_handler;
+            POP_UC_PC(context) = __pop_fpe_handler;
             __pop_fpe_handler = 0;
             return;
         }
@@ -774,7 +820,7 @@ void _pop_errsig_handler(int sig, siginfo_t *info, ucontext_t *context) {
         /* riscv64 glibc: mcontext_t.__gregs[REG_PC] (REG_PC==0) holds the PC */
         __pop_sigcontext.PSC_PC = (char *) context->uc_mcontext.__gregs[REG_PC];
 #else
-    __pop_sigcontext.PSC_PC = (char *) context->uc_mcontext.gregs[REG_PC];
+    __pop_sigcontext.PSC_PC = (char *) POP_UC_PC(context);
 #endif
     __pop_sigcontext.PSC_ADDR   = (char *) addr;
 
@@ -788,7 +834,7 @@ void _pop_errsig_handler(int sig, siginfo_t *info, ucontext_t *context) {
 #elif defined(__riscv)
         context->uc_mcontext.__gregs[REG_PC] = (greg_t) __pop_errsig;
 #else
-    context->uc_mcontext.gregs[REG_PC] = (greg_t) __pop_errsig;
+    POP_UC_PC(context) = (POP_GREG_T) __pop_errsig;
 #endif
 #if defined(REG_nPC)
     /* for RISC processors */
@@ -1096,7 +1142,7 @@ bool _pop_needs_cache_flush(void) {
  *                      Async I/O                                         *
  **************************************************************************/
 
-#if defined(__hpux) || defined(sequent)
+#if defined(__hpux) || defined(sequent) || defined(__CYGWIN__)
 #define SIM_ASYNC_IO
 #endif
 
@@ -1414,7 +1460,7 @@ extern char *sbrk();
 #if defined(SVR4)
 /* SVR4 getpwnam needs lots of space */
 #define POP_MEM_BLOCK_SIZE 200000
-#elif defined(__linux__) || defined(__APPLE__)
+#elif defined(__linux__) || defined(__APPLE__) || defined(__CYGWIN__)
 /* Modern dlopen chains (glibc loader structures, TLS, constructor
  * allocations across 20+ dependency libraries -- e.g. libcurl's) can
  * malloc megabytes during external load, which draws from this block
@@ -1465,6 +1511,11 @@ typedef union OVERHEAD {
 
 
 #define MAGIC       0xff00fe01  /* magic # on accounting info */
+#if defined(__CYGWIN__)
+/* an aligned allocation: see memalign, after cfree */
+#define MAGIC_ALIGNED   0xff00fe02
+#define ALIGNED_RAW(a)  (((char **) (a))[-2])
+#endif
 #define NBUCKETS    62          /* number of buckets in table */
 
 /*
@@ -1505,6 +1556,10 @@ static BLOCKP get_pop_mem_block(unsigned nbytes) {
 struct FREESET popsys_freeset = {NULL, get_pop_mem_block};
 
 
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
+
 /* Freeset structure for use inside external calls etc.
  */
 unsigned __pop_malloc_min_alloc = 0;
@@ -1524,6 +1579,17 @@ static BLOCKP get_ext_mem_block(unsigned nbytes) {
     if (nbytes < __pop_malloc_min_alloc) nbytes = __pop_malloc_min_alloc;
     nbytes = (nbytes+mask) & ~mask;
     blkp = (BLOCKP) sbrk(nbytes);
+#if defined(__linux__)
+    /* The break cannot always grow: with address randomisation on, the
+       kernel may start it inside the Pop heap reserve (see _pop_brk), which
+       then blocks it.  Blocks need not be contiguous, so take one from
+       mmap instead, as glibc's malloc would. */
+    if (blkp == (BLOCKP) -1) {
+        blkp = (BLOCKP) mmap(NULL, nbytes, PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (blkp == (BLOCKP) MAP_FAILED) return(NULL);
+    }
+#endif
     if (blkp == (BLOCKP) -1) return(NULL);
 
     blkp->block_size = nbytes;
@@ -1644,8 +1710,16 @@ void *malloc(size_t nbytes) {
                      * (tested for by System_error)
                      */
                     __pop_malloc_exhausted = nbytes;
+#if defined(__CYGWIN__)
+                    /* a signal sent with kill cannot be turned into a
+                       mishap on this system; see pop_win_fault.c */
+                    {   extern void _pop_win_raise(int);
+                        _pop_win_raise(SIGEMT);
+                    }
+#else
                     kill(getpid(), SIGEMT);
                     pause();                    /* allow sig to be sent */
+#endif
                 }
                 errno = ENOMEM;
                 return(NULL);
@@ -1669,6 +1743,14 @@ void free(void *cp) {
 
     if (cp == NULL) return;
     p = (ALLOCP)(cp - sizeof (union OVERHEAD));
+#if defined(__CYGWIN__)
+    if (p->magic_num == MAGIC_ALIGNED) {
+        /* from memalign and friends, below: free the enclosing block */
+        p->magic_num = 0;
+        free(ALIGNED_RAW(cp));
+        return;
+    }
+#endif
     if (p->magic_num != MAGIC) return;
 
     /* Stop poll_appcons getting called asynchronously, since the X event
@@ -1726,6 +1808,16 @@ void *realloc(void * cp, size_t nbytes) {
     if (cp == NULL) return(malloc(nbytes));
 
     p = (ALLOCP)(cp - sizeof(union OVERHEAD));
+#if defined(__CYGWIN__)
+    if (p->magic_num == MAGIC_ALIGNED) {
+        /* the result need not keep the alignment */
+        size = p->bucket_index;
+        if ((res = malloc(nbytes)) == NULL) return (NULL);
+        copybytes(cp, res, (nbytes < size) ? nbytes : size);
+        free(cp);
+        return(res);
+    }
+#endif
     if (p->magic_num == MAGIC) {
         was_alloced++;
         bucket = p->bucket_index;
@@ -1789,6 +1881,63 @@ void *calloc(size_t num, size_t size) {
 void cfree(char * p, unsigned num, unsigned size) {
     free(p);
 }
+
+#if defined(__CYGWIN__)
+
+/*  Aligned allocation.
+ *
+ *  A program that supplies its own malloc on Cygwin is used for every
+ *  allocation in the process, the C library's and every DLL's included.
+ *  It must then supply the aligned allocators as well: if it does not,
+ *  Cygwin's own posix_memalign calls itself until the stack is exhausted
+ *  and the process ends with no message.  OpenSSL (LIB CRYPTO, and curl
+ *  through it) asks for 64-byte-aligned memory the first time it is used,
+ *  so that is how this was found.
+ *
+ *  The aligned address is taken from inside an ordinary block.  Just below
+ *  it sit the usual 8-byte header, with MAGIC_ALIGNED in place of MAGIC and
+ *  the requested size in place of the bucket, and below that the address
+ *  of the block itself, which is what free() releases.
+ */
+void *memalign(size_t alignment, size_t nbytes) {
+    char *raw, *a;
+    ALLOCP h;
+    size_t slack = 2 * sizeof(union OVERHEAD);
+
+    if (alignment < sizeof(union OVERHEAD)) alignment = sizeof(union OVERHEAD);
+    if ((alignment & (alignment - 1)) != 0) { errno = EINVAL; return(NULL); }
+    if (nbytes > 0xffffffffUL - alignment - slack) { errno = ENOMEM; return(NULL); }
+
+    raw = malloc(nbytes + alignment + slack);
+    if (raw == NULL) return(NULL);
+    a = (char *) (((unsigned long) raw + slack + alignment - 1)
+                  & ~((unsigned long) alignment - 1));
+    ALIGNED_RAW(a) = raw;
+    h = (ALLOCP) (a - sizeof(union OVERHEAD));
+    h->magic_num = MAGIC_ALIGNED;
+    h->bucket_index = (unsigned) nbytes;
+    return(a);
+}
+
+int posix_memalign(void **memptr, size_t alignment, size_t nbytes) {
+    void *p;
+    if (alignment % sizeof(void *) != 0 || (alignment & (alignment - 1)) != 0
+        || alignment == 0)
+        return(EINVAL);
+    if ((p = memalign(alignment, nbytes)) == NULL) return(ENOMEM);
+    *memptr = p;
+    return(0);
+}
+
+void *aligned_alloc(size_t alignment, size_t nbytes) {
+    return(memalign(alignment, nbytes));
+}
+
+void *valloc(size_t nbytes) {
+    return(memalign(65536, nbytes));
+}
+
+#endif  /* __CYGWIN__ */
 
 
 
@@ -1862,6 +2011,284 @@ char * _pop_sbrk(int nbytes) {
 }
 
 #endif  /* AIX */
+
+
+#if defined(__CYGWIN__)
+
+/****************************************************************************
+ * Cygwin: emulate the memory break over a fixed reserve, so that
+ * GET_REAL_BREAK / SET_REAL_BREAK (x86_64/sysdefs_cygwin.p) work.
+ *
+ * Cygwin's own sbrk heap is above 4 GB and not ours to place; saved images
+ * hold absolute addresses, so the Pop heap must start at the same address
+ * in every run.  The reserve is mapped once, inaccessible, and the break is
+ * moved with mprotect: pages below it are readable, writable and executable
+ * (Windows allows that; Poplog generates code into its heap), pages above it
+ * fault, which is how user-stack underflow is detected.  Lowering the break
+ * hands the pages back (they read zero if the break is raised again).
+ *
+ * It must be Cygwin's mmap and not VirtualAlloc, because fork reproduces
+ * only mappings Cygwin knows about.  Measured: tools/port-windows/spikes,
+ * S3 and S4.
+ *
+ * The reserve ends at 0x70000000: Windows keeps KUSER_SHARED_DATA at
+ * 0x7FFE0000, and the x86-64 backend has only ever run with its heap below
+ * 2 GB.
+ ****************************************************************************/
+
+#include <sys/types.h>
+#include <sys/mman.h>
+
+#define POP_BREAK_BASE      ((char *) 0x10000000UL)
+#define POP_BREAK_RESERVE   ((size_t) 0x60000000UL)     /* 1.5 GB */
+#define POP_BREAK_GRAIN     ((unsigned long) 65536)     /* == VPAGE_OFFS */
+
+static char *current_break = (char *) 0;
+
+/* set POP_FAULT_TRACE in the environment to see the break move */
+#include <stdio.h>
+#include <stdlib.h>
+static void pop_break_trace(const char *what, char *a) {
+    if (getenv("POP_FAULT_TRACE")) {
+        char b[100];
+        int n = snprintf(b, sizeof b, "[pop break] %s %p (break %p)%c", what, a, current_break, 10);
+        write(2, b, n);
+    }
+}
+
+extern void _pop_win_stack_commit(void);
+
+static int pop_break_init(void) {
+    if (current_break) return 0;
+    /* This is the first C routine Pop calls at start-up, which makes it the
+       place for a Windows chore that has to precede any deep use of the
+       stack: see _pop_win_stack_commit in pop_win_fault.c. */
+    _pop_win_stack_commit();
+    pop_break_trace("reserving", POP_BREAK_BASE);
+    if (mmap(POP_BREAK_BASE, POP_BREAK_RESERVE, PROT_NONE,
+             MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0)
+            != (void *) POP_BREAK_BASE) {
+        static const char msg[] =
+            "Poplog: cannot reserve the heap region at 0x10000000\n";
+        write(2, msg, sizeof msg - 1);
+        return -1;
+    }
+    current_break = POP_BREAK_BASE;
+    return 0;
+}
+
+/* bounds of the reserve and the current break, for the fault handler */
+void _pop_break_info(char **base, char **brk, char **limit) {
+    *base = POP_BREAK_BASE;
+    *brk = current_break ? current_break : POP_BREAK_BASE;
+    *limit = POP_BREAK_BASE + POP_BREAK_RESERVE;
+}
+
+int _pop_brk(char *new_break) {
+    if (pop_break_init() == -1) return -1;
+    pop_break_trace("brk", new_break);
+    new_break = (char *) (((unsigned long) new_break + POP_BREAK_GRAIN - 1)
+                          & ~(POP_BREAK_GRAIN - 1));
+    if (new_break < POP_BREAK_BASE
+        || new_break > POP_BREAK_BASE + POP_BREAK_RESERVE) {
+        errno = ENOMEM;
+        return -1;
+    }
+    if (new_break > current_break) {
+        if (mprotect(current_break, new_break - current_break,
+                     PROT_READ | PROT_WRITE | PROT_EXEC) == -1)
+            return -1;
+    } else if (new_break < current_break) {
+        if (mprotect(new_break, current_break - new_break, PROT_NONE) == -1)
+            return -1;
+    }
+    current_break = new_break;
+    return 0;
+}
+
+char * _pop_sbrk(long nbytes) {
+    char *new_break;
+    if (pop_break_init() == -1) return (char *) -1;
+    new_break = current_break + nbytes;
+    if (nbytes != 0 && _pop_brk(new_break) == -1) return (char *) -1;
+    return current_break;
+}
+
+/* Cygwin has no networks database and no getnetbyname.  LIB UNIX_SOCKETS
+   declares it with everything else it loads, so without a definition the
+   whole sockets library fails to load.  Answering "no such network" is what
+   a system with an empty /etc/networks would do. */
+struct netent;
+struct netent *getnetbyname(const char *name) {
+    (void) name;
+    return (struct netent *) 0;
+}
+
+/* environ lives in the Cygwin DLL; Pop code cannot address a DLL's data
+   directly (see setpop.p), so it calls this. */
+char **_pop_environ(void) {
+    extern char **environ;
+    return environ;
+}
+
+#endif  /* __CYGWIN__ */
+
+
+#if defined(__linux__)
+
+/****************************************************************************
+ * Linux, every architecture: emulate the memory break over a fixed reserve,
+ * so that GET_REAL_BREAK / SET_REAL_BREAK (<arch>/sysdefs.p) work without
+ * brk(2).
+ *
+ * The Pop heap used to be the program break, made executable by setting
+ * READ_IMPLIES_EXEC with personality(2) and kept at a fixed address with
+ * ADDR_NO_RANDOMIZE.  Two kinds of host refuse that:
+ *
+ *  - SELinux.  The user-stack guard page above the break is locked
+ *    PROT_NONE and unlocked READ|WRITE|EXEC whenever the break moves.
+ *    Unlocking adds exec to a page of the brk heap that no longer has it,
+ *    which SELinux checks as "execheap", off by default on Fedora and RHEL.
+ *    The refusal was ignored, the page stayed locked, and the next write
+ *    to the grown heap faulted -- on the seed, before a build could start.
+ *  - Docker's default seccomp profile, which allows personality(2) only
+ *    for a few fixed values, not these.  Without READ_IMPLIES_EXEC the brk
+ *    heap is not executable and the first generated code faults.
+ *
+ * Here the heap is an anonymous mapping, reserved inaccessible and opened
+ * with mprotect as the break rises.  Making anonymous memory executable is
+ * SELinux "execmem", which ordinary and container domains have, and needs
+ * no personality flags.  The address is fixed because saved images hold
+ * absolute heap addresses.  It is below 2 GB because every backend ran its
+ * heap there when the heap was the break of a non-PIE executable, and the
+ * x86-64 backend depends on it (32-bit sign-extended addresses).  On 64-bit
+ * targets it is the Cygwin layout.  On 32-bit targets it is 512 MB, ending
+ * at 0x30000000: above the program break, which the kernel randomises
+ * within 32 MB of the executable; below 1 GB, where the legacy mmap layout
+ * (unlimited stack rlimit) starts shared libraries; and below qemu-user's
+ * 32-bit ARM layout, which puts the stack at 0x3f800000-0x40000000 and
+ * libraries just under it.  A 768 MB reserve ending at 1 GB failed there.
+ *
+ * The grain is the kernel's page size, which mprotect needs: 4 KB on most
+ * hosts, 16 KB on the Raspberry Pi 5, 64 KB on some arm64 servers.  Pop
+ * rounds the break to its own VPAGE_OFFS first.
+ * See docs/bugs/linux-selinux-execheap.md.
+ ****************************************************************************/
+
+#include <sys/types.h>
+#include <sys/mman.h>
+#include <errno.h>
+
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
+
+#define POP_BREAK_BASE      ((char *) 0x10000000UL)
+#if defined(__LP64__)
+#define POP_BREAK_RESERVE   ((size_t) 0x60000000UL)     /* 1.5 GB */
+#else
+#define POP_BREAK_RESERVE   ((size_t) 0x20000000UL)     /* 512 MB */
+#endif
+
+static char *current_break = (char *) 0;
+static unsigned long pop_break_grain = 0;
+extern int getpagesize(void);
+
+extern char *getenv(const char *);
+extern int snprintf(char *, size_t, const char *, ...);
+
+/* set POP_FAULT_TRACE in the environment to see the break move */
+static void pop_break_trace(const char *what, char *a) {
+    if (getenv("POP_FAULT_TRACE")) {
+        char b[100];
+        int n = snprintf(b, sizeof b, "[pop break] %s %p (break %p)%c",
+                         what, a, current_break, 10);
+        write(2, b, n);
+    }
+}
+
+static int pop_break_init(void) {
+    void *got;
+    if (current_break) return 0;
+    pop_break_grain = (unsigned long) getpagesize();
+    pop_break_trace("reserving", POP_BREAK_BASE);
+    /* NOREPLACE: never map over something already there (kernels before
+       4.17 treat the flag as a hint, hence the address check) */
+    got = mmap(POP_BREAK_BASE, POP_BREAK_RESERVE, PROT_NONE,
+               MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE
+               | MAP_FIXED_NOREPLACE, -1, 0);
+    if (got != (void *) POP_BREAK_BASE) {
+        static const char msg[] =
+            "Poplog: cannot reserve the heap region at 0x10000000\n";
+        if (got != MAP_FAILED) munmap(got, POP_BREAK_RESERVE);
+        write(2, msg, sizeof msg - 1);
+        return -1;
+    }
+    current_break = POP_BREAK_BASE;
+    return 0;
+}
+
+/* Claim the reserve before anything else can map into it.  Shared library
+   initialisers run before main, and some allocate: libX11 1.8 and later
+   calls XInitThreads from its constructor, which mallocs.  Poplog's malloc
+   takes that memory from sbrk, and with address randomisation on, the
+   program break starts anywhere in the first 1 GB, usually inside the
+   reserve.  The page sbrk got there then made the reservation fail at
+   start-up, in about four runs of five on riscv64 with X linked.  The
+   executable's .preinit_array runs before every library initialiser;
+   after it, an sbrk that would grow into the reserve fails, and
+   get_ext_mem_block takes the memory from mmap instead.  (libpop.a is only
+   ever linked into executables; .preinit_array is refused in a shared
+   library.) */
+static void pop_break_preinit(int argc, char **argv, char **envp) {
+    (void) argc; (void) argv; (void) envp;
+    (void) pop_break_init();
+}
+__attribute__((section(".preinit_array"), used))
+static void (*const pop_break_preinit_entry)(int, char **, char **)
+    = pop_break_preinit;
+
+int _pop_brk(char *new_break) {
+    if (pop_break_init() == -1) return -1;
+    pop_break_trace("brk", new_break);
+    new_break = (char *) (((unsigned long) new_break + pop_break_grain - 1)
+                          & ~(pop_break_grain - 1));
+    if (new_break < POP_BREAK_BASE
+        || new_break > POP_BREAK_BASE + POP_BREAK_RESERVE) {
+        errno = ENOMEM;
+        return -1;
+    }
+    if (new_break > current_break) {
+        if (mprotect(current_break, new_break - current_break,
+                     PROT_READ | PROT_WRITE | PROT_EXEC) == -1) {
+            static const char msg[] =
+                "Poplog: cannot make heap memory executable"
+                " (mprotect refused: SELinux execmem?)\n";
+            write(2, msg, sizeof msg - 1);
+            return -1;
+        }
+    } else if (new_break < current_break) {
+        /* Give the pages back, as brk(2) would: a fresh inaccessible
+           mapping drops them, and they read zero if the break rises
+           again. */
+        if (mmap(new_break, current_break - new_break, PROT_NONE,
+                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED,
+                 -1, 0) == MAP_FAILED)
+            return -1;
+    }
+    current_break = new_break;
+    return 0;
+}
+
+char * _pop_sbrk(long nbytes) {
+    char *new_break;
+    if (pop_break_init() == -1) return (char *) -1;
+    new_break = current_break + nbytes;
+    if (nbytes != 0 && _pop_brk(new_break) == -1) return (char *) -1;
+    return current_break;
+}
+
+#endif  /* __linux__ */
 
 
 #if defined(__APPLE__)
@@ -2026,6 +2453,18 @@ char * _pop_sbrk(int nbytes) {
 #include <libkern/OSCacheControl.h>
 #include <unistd.h>
 
+/* POP_FAULT_TRACE in the environment turns on the fault diagnostics.
+   Read once and cached: this is called from the signal handler. */
+extern char *getenv(const char *);
+int pop_fault_trace(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *v = getenv("POP_FAULT_TRACE");
+        on = (v != 0 && *v != 0);
+    }
+    return on;
+}
+
 /* no-progress guard state; reset by _pop_wx_make_writable below, whose
    direct mprotects would otherwise make a legitimate re-flip look like a
    repeat of the previous one */
@@ -2043,15 +2482,30 @@ int _pop_wx_fixup(siginfo_t *info, ucontext_t *context) {
        property. */
     char *wx_limit = exec_fault ? break_limit : current_break;
     if (break_base == (char *) 0 || addr < break_base || addr >= wx_limit) {
-        /* TEMP: why was this fault not repaired? */
-        char db[160];
-        int dn = snprintf(db, sizeof db,
-            "[wx-decline] addr=%lx base=%lx brk=%lx exec=%d\n",
-            (unsigned long) addr, (unsigned long) break_base,
-            (unsigned long) current_break, exec_fault);
-        write(2, db, dn);
+        if (pop_fault_trace()) {
+            char db[160];
+            int dn = snprintf(db, sizeof db,
+                "[wx-decline] addr=%lx base=%lx brk=%lx exec=%d\n",
+                (unsigned long) addr, (unsigned long) break_base,
+                (unsigned long) current_break, exec_fault);
+            write(2, db, dn);
+        }
         return 0;                               /* not a Pop heap access */
     }
+
+    /* A DATA FAULT IS NOT A W^X FAULT WHEN THE VIEW IS UP.  Execution runs
+       in the RX alias, so a canonical page is never made executable and a
+       read or write that faults on one has hit a protection Poplog set
+       itself -- above all the user stack's lim page, which getstore.p
+       locks PROT_NONE just above _userhi so that popping an empty stack
+       faults and errors.p reports "ste: STACK EMPTY".  Flipping that page
+       RW here unlocked it: the pop read whatever lay beyond the stack, a
+       later pop faulted past the break as a SYSTEM ERROR, and a value read
+       from the gap and stored in a variable could crash the GC.  Only the
+       no-view fallback flips canonical pages to RX, so only it has data
+       faults to repair. */
+    if (!exec_fault && view_base != (char *) 0)
+        return 0;
 
     long pagesz = sysconf(_SC_PAGESIZE);
     char *page = (char *) ((unsigned long) addr & ~((unsigned long) pagesz - 1));
@@ -2059,10 +2513,12 @@ int _pop_wx_fixup(siginfo_t *info, ucontext_t *context) {
     /* No-progress guard: flipping the same page to the same mode twice in a
        row means the fault is not W^X -- let the error machinery have it. */
     if (page == wx_last_page && exec_fault == wx_last_exec) {
-        char db[120];
-        int dn = snprintf(db, sizeof db,
-            "[wx-noprogress] page=%lx exec=%d\n", (unsigned long) page, exec_fault);
-        write(2, db, dn);
+        if (pop_fault_trace()) {
+            char db[120];
+            int dn = snprintf(db, sizeof db,
+                "[wx-noprogress] page=%lx exec=%d\n", (unsigned long) page, exec_fault);
+            write(2, db, dn);
+        }
         return 0;
     }
 
@@ -2329,7 +2785,24 @@ static void copybytes(char * from, char * to, int nbytes) {
 globalref int (**_WEAK_pop_external_callback)(void *);
 #define POP_EXTERNAL_CALLBACK (**_WEAK_pop_external_callback)
 #else
-globalref int (*_WEAK_pop_external_callback)(void *);
+/*
+ *  Calling convention of routines that hand-written assembly calls, or
+ *  that C calls in hand-written assembly.  The x86-64 assembly runtime
+ *  (pop/src/x86_64) passes arguments the System V way.  Windows compilers
+ *  use the Microsoft convention, so on that target these few functions are
+ *  marked as System V and the compiler does the conversion at each call.
+ *  Calls out to arbitrary C functions (_call_sys, _call_external) cannot be
+ *  handled this way and are converted in the assembly itself.
+ *  See PORTING-X86-64-WINDOWS.md section 3.3.
+ */
+#ifndef POP_ASM_ABI
+#if defined(__CYGWIN__) && defined(__x86_64__)
+#define POP_ASM_ABI __attribute__((sysv_abi))
+#else
+#define POP_ASM_ABI
+#endif
+#endif
+globalref int (POP_ASM_ABI *_WEAK_pop_external_callback)(void *);
 #define POP_EXTERNAL_CALLBACK (*_WEAK_pop_external_callback)
 #endif
 
@@ -2549,80 +3022,17 @@ tmp[19] = arg19;
 
 #if defined(__linux__)
 
-/* Personality code, stolen from sbcl */
-
-/* Prototype for personality(2). Done inline here since the header file
- *  * for this isn't available on old versions of glibc. */
-int personality (unsigned long);
-
-#include <sys/utsname.h>
+/* Once personality code, from sbcl */
 
 void
 linux_setper(int argc, char * * argv, char * * envp)
 {
-#if defined(__i386__) || defined(__x86_64__) || defined(__arm__) || defined(__aarch64__)
-    struct utsname name;
-    int major_version = 2;
-    int minor_version = 6;
-    int patch_version = 12;
-    char *p;
-    uname(&name);
-    p = name.release;
-    /* Do not want <stdlib.h> here */
-    extern int atoi(const char *);
-    major_version = atoi(p);
-    p = strchr(p,'.')+1;
-    minor_version = atoi(p);
-    p = strchr(p,'.')+1;
-    patch_version = atoi(p);
-
-    if ((major_version == 2
-         /* Some old kernels will apparently lose unsupported personality
-            flags on exec() */
-         && ((minor_version == 6 && patch_version >= 11)
-             || (minor_version > 6)))
-        || major_version >= 3) {
-        int pers = personality(0xffffffffUL);
-        /* 0x40000 aka. ADDR_NO_RANDOMIZE */
-        if (!(pers & 0x40000)) {
-            int retval = personality(pers | 0x40000);
-            /* Allegedly some Linux kernels (the reported case was
-               "hardened Linux 2.6.7") won't set the new personality,
-               but nor will they return -1 for an error. So as a
-               workaround query the new personality...  */
-            int newpers = personality(0xffffffffUL);
-            /* ... and don't re-execute if either the setting resulted
-               in an error or if the value didn't change. Otherwise
-               this might result in an infinite loop. */
-            if (retval != -1 && newpers != pers) {
-                /* Use /proc/self/exe instead of trying to figure out
-                   the executable path from PATH and argv[0], since
-                   that's unreliable. We follow the symlink instead of
-                   executing the file directly in order to prevent top
-                   from displaying the name of the process as "exe". */
-                char runtime[PATH_MAX+1];
-                int i = readlink("/proc/self/exe", runtime, PATH_MAX);
-                if (i != -1) {
-                    runtime[i] = '\0';
-                    execve(runtime, argv, envp);
-                }
-            }
-            /* Either changing the personality or execve() failed.
-               Either way we might as well continue, and hope that
-               the random memory maps are ok this time around. */
-            {
-                char err_mess[] = "WARNING: Couldn't re-execute Poplog with"
-                            " the proper personality flags (maybe /proc"
-                            " isn't mounted?). Trying to continue anyway.\n";
-                write(2, err_mess, sizeof(err_mess)-1);
-            }
-        }
-        /* 0x0400000 is READ_IMPLIES_EXEC */
-        if (!(pers & 0x0400000)) {
-            personality(pers|= 0x0400000);
-        }
-    }
-#endif
+/* Nothing to do any more.  It used to set ADDR_NO_RANDOMIZE (re-executing
+   itself) and READ_IMPLIES_EXEC with personality(2), so that the program
+   break, then the Pop heap, started at the same address in every run and
+   was executable.  The heap is now a fixed, explicitly executable reserve
+   (see _pop_brk), and Docker's default seccomp profile refuses both flags
+   (docs/bugs/linux-selinux-execheap.md).  Kept because amain.s calls it. */
 }
 #elif defined(__APPLE__)
 /* macOS has no personality(2)/ADDR_NO_RANDOMIZE: PIE is mandatory on Darwin and

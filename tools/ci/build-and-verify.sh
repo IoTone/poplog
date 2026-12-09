@@ -34,6 +34,8 @@
 # decision, it does not change how the build is done.
 #      POP11_SEED_BASE_URL      corepop seed source (default: the pinned
 #                               corepops release, see `seeds=` below)
+#      POP11_CI_KEEP_SEED=1     keep a target/pop/corepop that is not the
+#                               pinned seed (e.g. a hand-built one)
 #
 # No credentials are used or required: everything here is public.
 set -e
@@ -54,14 +56,7 @@ esac
 # release would silently change which seed a fresh workspace bootstraps
 # from -- and a bootstrap seed is exactly the thing that should not float.
 # Bump this when a new corepops-YYYY.MM is published.
-seeds="${POP11_SEED_BASE_URL:-https://github.com/IoTone/poplog/releases/download/corepops-2026.10}"
-
-# riscv64 Poplog must run with ASLR off (PORTING-RISCV64-LINUX.md);
-# that includes popc during the engine build, so re-exec the whole
-# script under setarch -R once.
-if [ "$(uname -m)" = riscv64 ] && [ -z "$POP11_CI_NOASLR" ]; then
-    POP11_CI_NOASLR=1 exec setarch -R sh "$0" "$@"
-fi
+seeds="${POP11_SEED_BASE_URL:-https://github.com/IoTone/poplog/releases/download/corepops-2026.12.1}"
 
 sha256() {  # portable: sha256sum on Linux, shasum on macOS
     if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"
@@ -123,6 +118,20 @@ if [ "$rebuild" = 1 ]; then
     # workspace where there is no seed to restore.
     if [ -n "$saved" ]; then
         mv "$saved" target/pop/corepop
+    fi
+    # A seed kept from an earlier build is replaced when it is not the one
+    # the pin names, or bumping the pin never reaches a long-lived
+    # workspace (machine1 kept a pre-2026-12 riscv64 seed, which needs
+    # setarch -R).  Offline, the kept seed is used as before.
+    if [ -x target/pop/corepop ] && [ -z "$POP11_CI_KEEP_SEED" ] && \
+       curl -fsSL -o target/pop/SHA256SUMS.seeds "$seeds/SHA256SUMS"; then
+        want=$(grep "corepop-$plat\$" target/pop/SHA256SUMS.seeds | cut -d' ' -f1 || true)
+        have=$(sha256 target/pop/corepop | cut -d' ' -f1)
+        if [ -n "$want" ] && [ "$want" != "$have" ]; then
+            echo "ci: kept seed is not the pinned corepop-$plat; replacing it"
+            rm -f target/pop/corepop
+        fi
+        rm -f target/pop/SHA256SUMS.seeds
     fi
     if [ ! -x target/pop/corepop ]; then
         mkdir -p target/pop

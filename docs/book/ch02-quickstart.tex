@@ -2,7 +2,7 @@
 
 \section{Getting a Poplog}
 
-Three ways in, fastest first.
+Five ways in, fastest first.
 
 \textbf{1. A relocatable binary} (about a 2\,MB download). This unpacks a
 ready-built \code{basepop11} plus libraries under
@@ -32,6 +32,22 @@ manual seed or toolchain setup:
 nix run .#pop11          # or .#prolog / .#clisp / .#pml
 nix shell .#poplog       # put all five front-ends on $PATH
 \end{sh}
+
+\textbf{4. Docker.} From a clone, one image with all four language images
+and the crypto shim, built from the vendored seed (Chapter~10):
+
+\begin{sh}
+git archive HEAD | docker build -t poplog-fleet -f examples/robotarmy/Dockerfile -
+docker run --rm -it poplog-fleet            # a Pop-11 REPL
+\end{sh}
+
+\noindent No \code{-{}-security-opt} is needed, for the build or the run.
+
+\textbf{5. Windows 11.} A native 64-bit Cygwin build, still experimental.
+\code{INSTALL-WINDOWS.md} has the five steps; a PowerShell script installs
+the Cygwin toolchain, and from a Cygwin shell the build is the same
+\code{./configure} and \code{make all} as everywhere else, seeded with
+\code{corepop-x86\_64-cygwin}.
 
 \section{The first session}
 

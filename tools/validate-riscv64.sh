@@ -17,11 +17,11 @@
 #     rebuild basepop11, then run this with --rebuild (a stale image, or a
 #     stale src.olb, hides codegen fixes).
 #
-# RISC-V SPECIFIC: every basepop11 invocation runs under `setarch -R` (ASLR
-# off).  Poplog restores its .psv saved images at FIXED virtual addresses; with
-# ASLR on, the restore collides with the program/stack mapping and SIGSEGVs at
-# startup.  The personality set by setarch -R is inherited across the exec
-# chain (launcher -> basepop11), so wrapping the launcher is sufficient.
+# Runs with address randomisation on.  It used to wrap every invocation in
+# `setarch -R`, because saved images are restored at fixed addresses and the
+# randomised program break could collide with them; the heap is now a fixed
+# reserve claimed before anything else maps memory
+# (docs/bugs/linux-selinux-execheap.md).
 #
 # Mirrors tools/validate-raspi5.sh gate-for-gate.
 
@@ -39,16 +39,14 @@ cd "$ROOT" || { echo "cannot cd to $ROOT"; exit 2; }
 BASE="target/pop/basepop11"
 [ -x "$BASE" ] || { echo "FATAL: $ROOT/$BASE not found -- build basepop11 first."; exit 2; }
 [ -f "$ROOT/poplog" ] || { echo "FATAL: launcher $ROOT/poplog missing."; exit 2; }
-command -v setarch >/dev/null 2>&1 || { echo "FATAL: setarch not found (util-linux) -- needed to disable ASLR."; exit 2; }
 
 # A launcher pinned to THIS root (the committed ./poplog hardcodes a path).
 LAUNCH=/tmp/poplog_validate
 sed "s#^poplogroot=.*#poplogroot=$ROOT#" "$ROOT/poplog" > "$LAUNCH" && chmod +x "$LAUNCH"
-# basepop11 (console) launcher, ASLR-disabled.  NB: call as
+# basepop11 (console) launcher.  NB: call as
 #   timeout N "${POP[@]}" ARGS  -- `timeout` execs a command, so it cannot
-# invoke a shell function; the array expands to setarch + launcher + image.
-POP=(setarch -R "$LAUNCH" "$BASE")
-SETARCH_PREFIX="setarch -R"          # for the `script -qec` (PTY) gates
+# invoke a shell function; the array expands to launcher + image.
+POP=("$LAUNCH" "$BASE")
 
 PASS=0; FAIL=0; OUT=""
 crashed() { grep -qaiE 'Access Violation|MEMORY ACCESS|Signal *=|Segmentation|Illegal instruction|FATAL ERROR|BAD STRUCTURE|core dumped' <<<"$OUT"; }
@@ -75,7 +73,7 @@ build() {  # build "label" "outfile" run-args...
 
 echo "== Poplog RISC-V (rv64gc / LP64D / Linux) validation =="
 echo "   root: $ROOT"
-echo "   arch: $(uname -m)   page size: $(getconf PAGE_SIZE)   (ASLR off via setarch -R)"
+echo "   arch: $(uname -m)   page size: $(getconf PAGE_SIZE)   (ASLR on)"
 echo
 
 echo "-- building saved images (only if missing; --rebuild forces) --"
@@ -122,7 +120,7 @@ gate "bare-EOF pop-11 (** 4)"            '\*\* 4'
 echo "-- gate 6: Standard ML under a PTY (pml.psv) --"
 if command -v script >/dev/null 2>&1; then
     OUT=$( (sleep 6; printf 'print "x";\n'; sleep 4) \
-           | timeout 25 script -qec "$SETARCH_PREFIX $LAUNCH $BASE +target/psv/pml.psv" /dev/null 2>&1)
+           | timeout 25 script -qec "$LAUNCH $BASE +target/psv/pml.psv" /dev/null 2>&1)
     gate "ML reader+eval+types (val it ...)" 'val it = "x" : string|^"x"'
 else
     printf '  [SKIP] ML PTY test (no `script` util)\n'
@@ -131,7 +129,7 @@ fi
 echo "-- gate 7: interactive Prolog under a PTY --"
 if command -v script >/dev/null 2>&1; then
     OUT=$(printf 'X is 2+3*4, write(r=X), nl.\nhalt.\n' \
-          | timeout 25 script -qec "$SETARCH_PREFIX $LAUNCH $BASE -target/psv/prolog.psv" /dev/null 2>&1)
+          | timeout 25 script -qec "$LAUNCH $BASE -target/psv/prolog.psv" /dev/null 2>&1)
     gate "interactive ?- toplevel (r = 14)" 'r *= *14'
 else
     printf '  [SKIP] interactive PTY test (no `script` util)\n'

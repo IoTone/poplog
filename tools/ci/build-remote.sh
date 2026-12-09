@@ -92,7 +92,6 @@ uname="$(ssh_n 'uname -s; uname -m')" || {
     echo "build-remote: cannot ssh to $host" >&2; exit 2; }
 uname="$(printf '%s' "$uname" | tr '\n' '/')"
 uname="${uname%/}"
-arch="${uname#*/}"
 echo "build-remote: $host is $uname"
 
 # The tool and header checks live in tools/ci/probe-prereqs.sh, which runs
@@ -108,10 +107,6 @@ case "$uname" in
     Darwin/arm64)   tarball=pop11-skill-macos-arm64.tar.gz ;;
     *) echo "build-remote: unsupported remote platform $uname" >&2; exit 2 ;;
 esac
-
-# riscv64 restores a fixed-address saved image: it must run with ASLR off
-run_prefix=''
-[ "$arch" = riscv64 ] && run_prefix='setarch -R '
 
 # ---- 1b. claim the remote tree -------------------------------------------
 # One directory on one board, and more than one thing wants it.  Two
@@ -214,7 +209,7 @@ echo "== $host: build + verify =="
 ssh_n "cd '$rdir' && \
       FORCE_ENGINE_REBUILD='${FORCE_ENGINE_REBUILD:-0}' \
       ${POP11_SEED_BASE_URL:+POP11_SEED_BASE_URL='$POP11_SEED_BASE_URL'} \
-      ${run_prefix}sh tools/ci/build-and-verify.sh dist" || {
+      sh tools/ci/build-and-verify.sh dist" || {
     st=$?; die_if_transport "$st"
     echo "build-remote: the build failed on $host (status $st)" >&2; exit "$st"; }
 
