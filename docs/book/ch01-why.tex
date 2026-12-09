@@ -199,20 +199,25 @@ chain of command in this book is written in Prolog and nothing else.
 \toprule
 \textbf{OS} & \textbf{Architecture} & \textbf{Status}\\
 \midrule
-Linux   & x86-64          & Supported --- reference platform\\
+Linux   & x86-64          & Supported --- reference platform; runs under SELinux and in Docker with its default settings\\
 Linux   & AArch64         & Supported --- Raspberry Pi 5, MediaTek Genio 720\\
 macOS   & Apple Silicon   & Supported --- native Mach-O, C\,$\leftrightarrow$\,Pop callbacks\\
 Linux   & RISC-V RV64GC   & Supported --- self-hosting on StarFive VisionFive\\
 Linux   & ARM32 (v6/v7)   & Supported --- long-standing port, Raspberry Pi 1--3\\
 Solaris / FreeBSD & x86 / x86-64 & Supported --- upstream ports\\
-Windows & x86-64          & Not yet ported (WSL2 runs the Linux build)\\
+Windows 11 & x86-64       & Experimental --- native Cygwin build, self-hosting, Direct3D graphics (Chapter~10)\\
 \bottomrule
 \end{tabular}
 \end{center}
 
 ``Supported'' means it builds, self-hosts, and runs all the languages. The
 first four rows are benchmarked in this fork --- and the Pi and the RISC-V
-board are the kind of hardware a robot actually carries.
+board are the kind of hardware a robot actually carries. Since December
+2026 a Linux Poplog runs in a Docker container with no extra security
+options, and on x86-64 it has been checked on a host enforcing SELinux;
+Chapter~10 tells how. Windows passes its full validation suite, but on the
+one machine it has been tried on, which is why it says
+\emph{experimental}.
 
 \section{Further reading}
 

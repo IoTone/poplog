@@ -6,9 +6,10 @@ and it needs `cygwin1.dll` to run. It does not need WSL, Docker, MSYS2 or
 Visual Studio. How the port works, and what has and has not been tested, is in
 [`PORTING-X86-64-WINDOWS.md`](PORTING-X86-64-WINDOWS.md).
 
-**Status (2026-11-20):** experimental, on the `windows-checkout` branch only.
-It has been built and validated on one machine (Windows 11 Home build 26300,
-Cygwin 3.6.12). The default branch does not check out on Windows.
+**Status (2026-12):** experimental. Merged to `dev` on 2026-11-21 (#80);
+not yet on `master`, the default branch, so name `dev` when you clone. It
+has been built and validated on one machine (Windows 11 Home build 26300,
+Cygwin 3.6.12).
 
 The whole thing is five steps and about ten minutes, most of it the Cygwin
 download.
@@ -18,7 +19,7 @@ download.
 With ordinary Git for Windows, from PowerShell or `cmd`:
 
 ```
-git clone --branch windows-checkout https://github.com/IoTone/poplog.git
+git clone --branch dev https://github.com/IoTone/poplog.git
 cd poplog
 ```
 

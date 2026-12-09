@@ -19,6 +19,8 @@ self-contained and runs from the repository root.
 | `deployments/patrol_order.p` | — | A capability to deploy: route planning the robot does not start with. |
 | `swarm.p` | 4 | **Robots that fall into step.** Each broadcasts its phase over UDP and pulls itself towards the others; with no leader or clock the fleet ends up marching in time. |
 | `plant.p` | 6 | **VM specs over the wire.** Not source at all — an abstract instruction list the robot plants directly with `sysPROCEDURE`/`sysPUSHQ`/`sysCALL`. The same datagram becomes arm64 on one machine and x86-64 on another. |
+| `Dockerfile` | 10 | **The fleet image.** Poplog built from the tree and its vendored seed, plus the crypto shim, under Docker's default security settings. `git archive HEAD \| docker build -t poplog-fleet -f examples/robotarmy/Dockerfile -` from the repository root. |
+| `swarm-docker.sh` | 10 | **The swarm, one container per robot.** Six robots on a Docker bridge network and a passive watcher logging the order parameter R; prints R over the second half of the run and renders `swarm.ppm`. `ROBOTS`, `SWARM_K`, `SWARM_SECONDS` override. |
 
 `fleet.p` runs its demonstration when it is the program; the other
 files load it as a library by declaring `robotarmy_lib` first.

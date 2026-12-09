@@ -77,9 +77,11 @@ Poplog is written mostly in itself, which makes it unusually approachable.
 \code{BENCHMARKS.md} carries the full cross-platform, cross-language matrix
 with its methodology; the numbers quoted in Chapter~1 are drawn from it. The
 \code{PORTING-*.md} files are the working notes from the AArch64, Apple
-Silicon and RISC-V ports --- including the bugs, which is the part usually
-missing from porting documentation and the part most useful to the next
-porter. Windows is the one platform still marked TODO.
+Silicon, RISC-V and Windows ports --- including the bugs, which is the part
+usually missing from porting documentation and the part most useful to the
+next porter. \code{docs/bugs/} holds the longer investigations one at a
+time; \code{linux-selinux-execheap.md} is the whole of Chapter~10's heap
+story, with every architecture's verification.
 
 \begin{callout}{If you take one idea away}
 It is that a compiler cheap enough to call in a loop changes what a command
