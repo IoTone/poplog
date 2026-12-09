@@ -94,19 +94,26 @@ docker run --rm -v "$vol:/tmp" "$IMAGE" \
 docker run --rm -v "$vol:/tmp" -v "$OUT:/out" "$IMAGE" \
     cp /tmp/swarm.ppm /out/swarm.ppm
 
-# R over the second half of the run, when the fleet has had time to settle.
-# The watcher is killed, not asked to stop, so its last line may be cut off:
-# only whole "<microtime> <R>" lines count.
+# R over the second half of the run, when the fleet has had time to settle,
+# and stopping a second before the robots do: they finish one by one, and
+# the watcher keeps a stopped robot's last phase, so R falls in those last
+# moments for a reason that has nothing to do with the fleet.  The watcher
+# is killed, not asked to stop, so its last line may be cut off: only
+# whole "<microtime> <R>" lines count.
 if [ -s "$OUT/R.log" ]; then
-    awk 'NF == 2 && $1 ~ /^[0-9]+$/ { t[++m] = $1; r[m] = $2 } END {
+    awk -v secs="$SWARM_SECONDS" 'NF == 2 && $1 ~ /^[0-9]+$/ { t[++m] = $1; r[m] = $2 } END {
         if (m == 0) exit;
+        stop = t[1] + (secs - 1) * 1000000;
+        from = t[1] + (stop - t[1]) / 2;
         lo = 1; hi = 0; s = 0; n = 0;
-        for (i = int(m / 2) + 1; i <= m; i++) {
+        for (i = 1; i <= m; i++) {
+            if (t[i] < from || t[i] > stop) continue;
             s += r[i]; n++;
             if (r[i] < lo) lo = r[i]; if (r[i] > hi) hi = r[i];
         }
-        printf "R over the last half (%d samples): mean %.3f, min %.3f, max %.3f\n",
-               n, s / n, lo, hi
+        if (n > 0)
+            printf "R over the settled half (%d samples): mean %.3f, min %.3f, max %.3f\n",
+                   n, s / n, lo, hi
         for (i = 1; i <= m && r[i] < 0.9; i++) ;
         if (i <= m) printf "R first above 0.9 %.1f s after every robot was heard\n",
                            (t[i] - t[1]) / 1000000
