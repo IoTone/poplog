@@ -21,20 +21,16 @@
 #
 #     cd ~/skillbuild
 #     git fetch origin --tags && git checkout skill-YYYY.MM
-#     setarch -R sh -c 'FORCE_ENGINE_REBUILD=1 tools/ci/build-and-verify.sh dist'
+#     FORCE_ENGINE_REBUILD=1 tools/ci/build-and-verify.sh dist
 #     # then, from a machine with gh:
 #     gh release upload skill-YYYY.MM dist/pop11-skill-linux-riscv64.tar.gz
 #
-# Three things that block are easy to get wrong:
+# Two things that block are easy to get wrong:
 #
 #   * AT THE TAG.  The checkout has to be the tagged commit, or riscv64
 #     ships a different engine from the other three.  A tree that merely
 #     exists on the box is not at the tag: when 2026.10.1 was backfilled,
 #     every tree on machine1 was behind it.
-#   * setarch -R WRAPS THE BUILD.  riscv64 Poplog restores images at fixed
-#     addresses, and the Makefile does not apply setarch itself -- the build
-#     runs the engine (poplibr, make_indexes), so the whole thing goes
-#     under setarch, not just the finished engine.
 #   * build-and-verify.sh, NOT release-skill-tarball.sh.  The latter only
 #     packages; the former is what the hosted platforms run, so riscv64 gets
 #     the same self-test, tarball verification and live installer smoke
