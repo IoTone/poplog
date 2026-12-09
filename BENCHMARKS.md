@@ -1,6 +1,6 @@
 # Poplog engine micro-benchmarks
 
-**Revision 2026-07 (rigorous re-collection; Apple M5 Pro and RISC-V StarFive VisionFive added 2026-06; MediaTek Genio 720 added 2026-07).** Micro-benchmarks of Poplog's runtime-core
+**Revision 2026-07 (rigorous re-collection; Apple M5 Pro and RISC-V StarFive VisionFive added 2026-06; MediaTek Genio 720 added 2026-07; M5Stack CardputerZero added 2026-12).** Micro-benchmarks of Poplog's runtime-core
 mechanics — procedure calls, integer arithmetic, allocation/GC, incremental
 compilation, closures, and string handling — with Python and Perl baselines on
 the same workloads. These characterise the *engine*, not applications, and are
@@ -8,7 +8,7 @@ deliberately small and single-threaded.
 
 > **Collected with the rigorous harness (`tools/bench.sh`).** Every number
 > below is the **median of 30 runs**, CPU-time, auto-calibrated batches, with a
-> **bootstrap 95 % CI** and coefficient of variation. All six machines ran the
+> **bootstrap 95 % CI** and coefficient of variation. All seven machines ran the
 > *same* Poplog (version 160200) on the *same* workloads. See
 > [Methodology](#methodology). Reported per-iteration times are in **ms / µs,
 > lower is better**; cross-language cells are **slowdown ratios vs Poplog**
@@ -31,15 +31,16 @@ deliberately small and single-threaded.
 | **G720** | MediaTek Genio 720 / MT8391 (GlobalScale Cortadodeck 720, 2025) | 8C big.LITTLE: 2× Cortex-A78 @ 2.6 GHz + 6× Cortex-A55 @ 2.0 GHz | 7.6 GiB; caches not exposed by the vendor kernel | Linux 6.6 (vendor MTK kernel), aarch64; `performance` | Nix flake (`aarch64-linux`), `ELF … ARM aarch64`, generic `armv8-a` |
 | **M5** | Apple M5 Pro (2025) | 18-core (6P+12E); clock not exposed by macOS | 48 GiB; L1d 64 KiB, L2 8 MiB | macOS 26.4, arm64; no governor (P/E auto-sched) | This port, native `Mach-O … arm64` |
 | **VF** | StarFive JH7100 (dual SiFive U74, 2021) | 2C, ~1.0 GHz, **in-order** | 7.0 GiB; L1d 32 KiB, L2 2 MiB | Ubuntu 24.04, riscv64 (kernel 6.5-starfive); no cpufreq governor | This port, native `ELF … RISC-V`, RV64GC |
+| **CZ** | Raspberry Pi CM0 / RP3A0 (Cortex-A53) in an M5Stack CardputerZero handheld | 4C, 1.0 GHz, **in-order** | 512 MB LPDDR2, **352 MiB visible** after the GPU split; L1d 32 KiB/core, L2 512 KiB | Raspberry Pi OS (Debian 13), kernel 6.18 aarch64; `performance`; **on battery** | pop11-skill `linux-aarch64` bundle (built from `dev` in a Debian 12 container), `ELF … ARM aarch64`, generic `armv8-a` |
 
-All six ran Poplog **version 160200**. Each engine's architecture was
+All seven ran Poplog **version 160200**. Each engine's architecture was
 `file`-verified before benchmarking — on the i7 this caught a stray *aarch64*
 `basepop11` that would have run under qemu (the failure mode in
 [Threats to validity](#threats-to-validity)); the nix x86-64 build was used
 instead. The **VF** binary was likewise confirmed `ELF … UCB RISC-V` running
 *native* on the board (not the x86-64 host under qemu-user). Interpreter baselines: CPython **3.10.12** (distro) and **3.13.0rc2**
-(uv, PGO/LTO standalone) on i7; **3.14.0** on M2 and M5; **3.13.5** on Pi5;
-**3.12.13** on G720; Perl **5.34** (i7/M2/M5), **5.40** (Pi5) and **5.42**
+(uv, PGO/LTO standalone) on i7; **3.14.0** on M2 and M5; **3.13.5** on Pi5 and CZ;
+**3.12.13** on G720; Perl **5.34** (i7/M2/M5), **5.40** (Pi5, CZ) and **5.42**
 (G720) — interpreter *build* matters as much as
 version (see [Analysis](#analysis)), so each is named.
 
@@ -49,7 +50,7 @@ not cross-machine ranking.
 
 ### Platform coverage
 
-The six machines above are what this report measures. For completeness, the
+The seven machines above are what this report measures. For completeness, the
 full set of platforms Poplog targets (or has historically targeted) — including
 the ones not yet ported or benchmarked in this fork — is:
 
@@ -57,14 +58,14 @@ the ones not yet ported or benchmarked in this fork — is:
 |---|---|---|---|
 | Linux | x86-64 | ✅ Supported (reference) | ✅ i7 |
 | macOS | Apple Silicon (arm64) | ✅ Supported (this port) | ✅ M2, M5 |
-| Linux | AArch64 / `armv8-a` | ✅ Supported (RPi 5, MTK Genio 720) | ✅ Pi 5, G720 |
+| Linux | AArch64 / `armv8-a` | ✅ Supported (RPi 5, MTK Genio 720, RPi CM0) | ✅ Pi 5, G720, CZ |
 | Linux | ARM32 (`armv6`/`armv7`, RPi 1–3) | ✅ Supported (long-standing) | — not benchmarked |
 | Solaris | x86 (i386) | ✅ Supported (upstream; Solaris 10) | — not benchmarked |
 | FreeBSD | x86-64 | ✅ Supported (upstream) | — not benchmarked |
 | Linux | RISC-V (`riscv64`, RV64GC) | ✅ Supported (this port; StarFive VisionFive) | ✅ VF |
 | Windows | x86-64 | 🚧 Experimental (Cygwin port, branch `windows-checkout`; see `PORTING-X86-64-WINDOWS.md`) | ✅ W11, in [its own section](#windows-11-experimental-port) |
 
-There are two tiers below the six benchmarked machines. **Supported but not
+There are two tiers below the seven benchmarked machines. **Supported but not
 benchmarked here:** ARM32 Linux, Solaris/x86 and FreeBSD/x86-64 are real,
 building Poplog ports (the 32-bit ARM backend `syscomp/arm` is long-standing;
 Solaris/i386 and FreeBSD/x86-64 are recent upstream additions by W. Hebisch,
@@ -136,17 +137,18 @@ emulation artifact.
 Poplog's own per-iteration time on each native machine — **median of 30 runs,
 lower is better.** Coefficient of variation was **< 1 %** on every row except
 the two M2 rows marked ◊ (see below) and M5 `nfib29` (1.3 %); the M5 run was
-clean throughout (no E-core scheduling spikes this time).
+clean throughout (no E-core scheduling spikes this time). On the **CZ**,
+`gc20` was 2.1 % and `compile500` 8.2 % (see its note below).
 
-| Workload | i7 (x86-64) | M2 (arm64) | Pi 5 (arm64) | G720 (arm64) | M5 Pro (arm64) | VF (riscv64) |
-|---|---|---|---|---|---|---|
-| nfib29 (calls) | 14.5 ms | 13.2 ms | 24.9 ms | 16.4 ms | **8.83 ms** | 230 ms |
-| intloop10M | 61.5 ms | 52.2 ms | 124 ms | 80.4 ms | **42.4 ms** | 950 ms |
-| lists (alloc/GC) | 11.4 ms | 9.0 ms | 22.2 ms | 15.2 ms | **7.54 ms** | 308 ms |
-| closures1M | 22.0 ms | 45.1 ms ◊ | 33.5 ms | 28.6 ms | **27.3 ms** | 352 ms |
-| gc20 | 20.4 ms | 28.4 ms ◊ | 48.1 ms | 32.2 ms | **12.0 ms** | 1.39 s |
-| strings | 2.15 ms | 1.94 ms | 4.12 ms | 2.54 ms | **0.767 ms** | 10.4 ms |
-| compile500 (→ machine code) | **66.7 ms ‡** | 9.0 ms | 13.5 ms | 16.9 ms ¶ | **5.52 ms** | 200 ms |
+| Workload | i7 (x86-64) | M2 (arm64) | Pi 5 (arm64) | G720 (arm64) | M5 Pro (arm64) | VF (riscv64) | CZ (arm64) |
+|---|---|---|---|---|---|---|---|
+| nfib29 (calls) | 14.5 ms | 13.2 ms | 24.9 ms | 16.4 ms | **8.83 ms** | 230 ms | 203 ms |
+| intloop10M | 61.5 ms | 52.2 ms | 124 ms | 80.4 ms | **42.4 ms** | 950 ms | 985 ms |
+| lists (alloc/GC) | 11.4 ms | 9.0 ms | 22.2 ms | 15.2 ms | **7.54 ms** | 308 ms | 164 ms |
+| closures1M | 22.0 ms | 45.1 ms ◊ | 33.5 ms | 28.6 ms | **27.3 ms** | 352 ms | 121 ms |
+| gc20 | 20.4 ms | 28.4 ms ◊ | 48.1 ms | 32.2 ms | **12.0 ms** | 1.39 s | 380 ms |
+| strings | 2.15 ms | 1.94 ms | 4.12 ms | 2.54 ms | **0.767 ms** | 10.4 ms | 23.2 ms |
+| compile500 (→ machine code) | **66.7 ms ‡** | 9.0 ms | 13.5 ms | 16.9 ms ¶ | **5.52 ms** | 200 ms | 104 ms |
 
 The M5 Pro is the fastest machine on every workload — vs the M2 (same port,
 prior Mac) roughly **1.2–1.5×** on the call/loop/alloc/compile rows and **~2×**
@@ -209,6 +211,31 @@ drain to the point of unification before the i-cache is invalidated. Verified at
 unhardened build crashed 5/5 at 1M) — and the fixed build now rebuilds all four
 language images, including the JIT-heavy clisp, in seconds. See
 `PORTING-RISCV64-LINUX.md`.
+
+**CZ (M5Stack CardputerZero) — the low-power AArch64 tier.** A pocket
+handheld built on a Raspberry Pi CM0: four in-order Cortex-A53 cores at 1 GHz
+(the RP3A0 of the Pi Zero 2 W), 512 MB of LPDDR2 of which the OS sees 352 MiB,
+already ~117 MB into swap at idle. It ran the pop11-skill `linux-aarch64`
+bundle unchanged (glibc floor 2.34; the device has 2.41). It lands at
+**~7.4–8.2× the Pi 5** on calls, loops, lists, GC and compilation (nfib 8.2×,
+intloop 7.9×, lists 7.4×, gc20 7.9×, compile500 7.7×), **5.6×** on `strings`
+and only **3.6×** on `closures1M`. Against the other in-order ~1 GHz core, the
+VF, it is level on calls and loops (nfib 0.88×, intloop 1.04× the VF's time),
+**~1.9–3.7× faster** on allocation, closures, GC and compilation, and **2.2×
+slower** on `strings`.
+
+It was run twice, on battery, back to back: once on the shipped `ondemand`
+governor and once on `performance`. The two agree within 4 % on every row, in
+both directions (nfib 194 → 203 ms, gc20 392 → 380 ms, the rest within 1 %);
+the table shows the `performance` run. Power and throttle state were sampled
+every minute through that run (33 samples): `vcgencmd get_throttled` was
+`0x0` and the ARM clock 1.000 GHz in every sample, peak 60.7 °C, battery
+99 % → 81 % at ~0.44 A. Nothing on the device changes CPU policy between
+battery and USB power (no power-profile daemon; the bq27220 is a fuel gauge
+only), so battery operation is not a factor here. The device's launcher stayed
+running and polls `nmcli`, which is the likely source of the `compile500`
+CoV (8.2 % on both runs; min 95.2 ms) and `gc20` (2.1 %); every other Poplog
+row was ≤ 0.5 %.
 
 ## Cross-language baselines (same workloads)
 
@@ -299,12 +326,37 @@ signal yet for the Phase-4 perf item (bias `PD_EXECUTE` to retire the per-call
 redirect); on Linux arm64 (Pi5, no W^X dual-map) closures stay a clean **2.46×**
 Poplog win.
 
+**M5Stack CardputerZero (arm64, Cortex-A53)** — vs CPython 3.13.5, Perl 5.40
+(the same interpreter versions as the Pi 5):
+
+| Workload | Poplog | Python 3.13 | Perl 5.40 |
+|---|---|---|---|
+| nfib29 | 203 ms | **4.27×** | 16.0× |
+| intloop10M | 985 ms | **6.24×** | 3.15× |
+| lists | 164 ms | **7.82×** | — |
+| closures1M | 121 ms | **6.22×** | — |
+| gc20 | 380 ms | 0.59× | — |
+| strings | 23.2 ms | 0.57× | — |
+| compile500 | 104 ms | **1.18×** | — |
+
+Because the CZ runs the *same* CPython 3.13.5 and Perl 5.40 as the Pi 5, its
+table isolates what the core does to the ratios. On the in-order A53 the
+Poplog margin *widens* on loops (6.24× vs 4.94×), lists (7.82× vs 5.46×) and
+above all closures (**6.22×** vs 2.46×), and `compile500` becomes a Poplog
+**win** (1.18×, CI [1.07, 1.23]) — the only machine in this file where it is.
+CPython's interpreter loop loses more on the A53 than Poplog's native code does
+(CPython's own times are 9–11× the Pi 5's on those four rows; Poplog's
+3.6–7.9×). Two rows go the other way: `nfib29` narrows (4.27× vs 5.07×), and
+`strings` flips to a CPython win (0.57× vs a tie on the Pi 5) — CPython's own
+`strings` time is only 3.2× the Pi 5's, Poplog's 5.6×; the cause is not yet
+investigated.
+
 ---
 
 ## Windows 11 (experimental port)
 
 Added 2026-11. The Windows port lives on the `windows-checkout` branch and is
-experimental, so its numbers are kept apart from the six machines above
+experimental, so its numbers are kept apart from the seven machines above
 rather than threaded through their tables. Same harness, same workloads, same
 Poplog version (160200).
 
@@ -377,9 +429,9 @@ within ±2 %.
 ## Analysis
 
 * **Poplog wins the engine fundamentals on every machine, with confidence.**
-  Against the *best available* CPython on each box, Poplog is **3.4–7.2×** faster
+  Against the *best available* CPython on each box, Poplog is **3.4–7.8×** faster
   on procedure calls, tight loops, and allocation/lists, and **2.1–3.0×** on
-  closures (i7/Pi5) — all with sub-1 % variance and CIs that exclude 1.0. That is
+  closures (i7/Pi5; **6.2×** on the in-order CZ) — all with sub-1 % variance and CIs that exclude 1.0. That is
   the defensible claim: *interactive like Python, native-code fast.* (Against the
   more common, non-PGO CPython 3.10, the call gap is **8.6×**.) **On the M5 Pro
   the fundamentals win narrows (3.4–4.7×) and `closures1M` slips to a slight loss
@@ -391,7 +443,8 @@ within ±2 %.
   **bytecode** (Pop does strictly more work), so this is already an unequal
   comparison. The *arm64* backend is competitive (0.58–0.79×); the *x86-64*
   backend is ~5× slower at code emission (‡ above) and loses clearly here. A real
-  x86-64-codegen item, not a whole-engine weakness.
+  x86-64-codegen item, not a whole-engine weakness. On the in-order CZ it turns
+  into a Poplog win (1.18×).
 * **`gc20` Python always wins.** CPython refcounting makes `gc.collect()` cheap
   on an acyclic heap; Pop runs a real moving collector — different mechanisms,
   not a decisive row.
@@ -401,7 +454,11 @@ within ±2 %.
 * **Interpreter build matters as much as version.** On the same i7, `nfib29`
   costs **8.56×** vs CPython 3.10 but **3.67×** vs the PGO 3.13 build — a 2.3×
   spread from build configuration alone. Always name the interpreter build.
-* **Perl** trails everywhere (calls 13.6–15.7×) and maps only the two workloads
+* **The small in-order core mostly favours Poplog.** With the interpreter
+  versions held equal (Pi 5 vs CZ, both CPython 3.13.5), the loop, list,
+  closure and compile ratios all grow on the A53; `nfib29` and `strings` shrink
+  (see the CZ cross-language table).
+* **Perl** trails everywhere (calls 12.0–19.9×) and maps only the two workloads
   it can express cleanly.
 
 ---
@@ -417,7 +474,9 @@ within ±2 %.
    (2×A78 + 6×A55) with no explicit pinning, but the stable medians and its
    ~1.5×-the-Pi 5 results indicate the single-threaded runs stayed on the A78
    cluster; its resident services (a voice-assistant stack) were stopped for
-   the collection. The i7 ran `powersave` (intel_pstate boosts
+   the collection. The CZ ran `performance` on battery with its launcher still
+   running; throttle flags stayed `0x0` throughout and an `ondemand` re-run
+   agreed within 4 %, but `compile500` shows 8 % CoV there. The i7 ran `powersave` (intel_pstate boosts
    under sustained load, so this is close to performance for a multi-second
    batch). The **M2 could not be pinned to P-cores** without elevated privileges,
    giving CoV 4–5 % on `closures1M`/`gc20` (◊) — their `min`s are the clean
@@ -501,8 +560,9 @@ Python builds on one machine, run the baseline under each and pass all the
   ~5× the arm64 cost; the only workload where arm64 clearly beats x86-64.
 * **P-core-pinned M2 re-run** (e.g. via a high-QoS / `taskpolicy` launch) to
   remove the ◊ variance on `closures1M`/`gc20`.
-* A **real Raspberry Pi 3** (or MediaTek Genio-class arm64) for the low-power
-  tier, to add a native low-power datapoint.
+* ~~A real Raspberry Pi 3 for the low-power tier~~ — covered by the **CZ**
+  (the same Cortex-A53 class at 1 GHz). A 32-bit ARM (`armv7`) run on the
+  same class of hardware would still fill the *Supported, not benchmarked* row.
 * A reliable **wall-clock** µs timer for Poplog (fix or work around the Darwin
   `sys_microtime` bug) if a wall-time cross-check is ever wanted alongside the
   CPU-time numbers.
